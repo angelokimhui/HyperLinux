@@ -177,7 +177,10 @@ release_telephony() {
   [ -f "$_tf" ] || return 0
   while IFS= read -r _tp; do
     case "$_tp" in ''|*[!0-9]*) continue ;; esac
-    kill -KILL "$_tp" 2>/dev/null || true
+    if [ -r "/proc/$_tp/cmdline" ] &&
+       tr '\0' ' ' < "/proc/$_tp/cmdline" 2>/dev/null | grep -qE 'com\.android\.phone|com\.qti\.phone'; then
+      kill -KILL "$_tp" 2>/dev/null || true
+    fi
   done < "$_tf"
   rm -f "$_tf" 2>/dev/null || true
   log "telephony: released frozen com.android.phone"
@@ -219,7 +222,10 @@ release_framework_frozen() {
   [ -f "$_ff" ] || return 0
   while IFS= read -r _fp; do
     case "$_fp" in ''|*[!0-9]*) continue ;; esac
-    kill -KILL "$_fp" 2>/dev/null || true
+    if [ -r "/proc/$_fp/cmdline" ] &&
+       tr '\0' ' ' < "/proc/$_fp/cmdline" 2>/dev/null | grep -qE 'system_server|com\.android\.phone|com\.qti\.phone'; then
+      kill -KILL "$_fp" 2>/dev/null || true
+    fi
   done < "$_ff"
   rm -f "$_ff" 2>/dev/null || true
   log "framework: released frozen system_server/phone processes"
@@ -483,6 +489,8 @@ cmd_start() {
     case "$_hk" in ''|*[!0-9]*) ;; *) kill "$_hk" 2>/dev/null || true ;; esac
     rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
   fi
+  release_telephony 2>/dev/null || true
+  release_framework_frozen 2>/dev/null || true
   for _pf in "$STAGE/logs/netdbus.pid" "$STAGE/logs/dbus.pid"; do
     if [ -f "$_pf" ]; then
       _np=$(tr -d ' \t\r\n' < "$_pf" 2>/dev/null || true)
@@ -826,6 +834,10 @@ cleanup_network() {
 pre_denial_dpms() {
   [ "${HYPERLINUX_PRE_DPMS:-0}" = 1 ] || return 0
   [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || return 0
+  if [ "${DEMURA_ACTIVE:-0}" = 1 ]; then
+    log "display: demura active; skipping pre-Denial DPMS (validate separately)"
+    return 0
+  fi
   [ -x "$R/usr/bin/modetest" ] || { log "display: modetest missing; skipping pre-Denial DPMS"; return 0; }
   _cl=$(chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm -c 2>&1 || true)
   _cid=$(printf '%s\n' "$_cl" | awk '$1 ~ /^[0-9]+$/ && /DSI-1/ {print $1; exit}')

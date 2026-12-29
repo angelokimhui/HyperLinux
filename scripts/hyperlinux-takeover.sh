@@ -667,6 +667,7 @@ setup_chroot_udev() {
 }
 
 save_demura_snapshot() {
+  [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || { log "demura: skipped in non-denial mode"; return 0; }
   [ "${HYPERLINUX_DEMURA:-0}" = 1 ] || { log "demura: snapshot disabled"; return 0; }
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
   if [ ! -x "$_dbin" ]; then
@@ -685,6 +686,7 @@ save_demura_snapshot() {
 
 apply_demura() {
   DEMURA_PLANES=""
+  [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || return 0
   [ "${HYPERLINUX_DEMURA:-0}" = 1 ] || return 0
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
   [ -x "$_dbin" ] || return 0

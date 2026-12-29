@@ -3041,6 +3041,20 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
     kms_close(&k);
     return 1;
   }
+  // kms_open() leaves mode_blob creation to kms_modeset(); create it here so
+  // the mode-only activation carries a valid MODE_ID blob.
+  struct drm_mode_create_blob cb;
+  memset(&cb, 0, sizeof cb);
+  cb.data = (uintptr_t)&k.mode;
+  cb.length = sizeof k.mode;
+  if (xioctl(k.fd, DRM_IOCTL_MODE_CREATEPROPBLOB, &cb) < 0 || !cb.blob_id) {
+    fprintf(stderr, "demura: mode blob create failed: %s\n", strerror(errno));
+    kms_close(&k);
+    return 1;
+  }
+  k.mode_blob = cb.blob_id;
+  fprintf(stderr, "demura: KMS conn=%u crtc=%u mode=\"%s\" %dx%d@%u\n",
+          k.conn, k.crtc, k.mode.name, k.panel_w, k.panel_h, k.mode.vrefresh);
   AtomicArrays a;
   // Step 1: activate the CRTC with the panel's preferred mode (same handshake
   // as the Hyper-iOS relay; a bare mode-only commit does not arm demura yet).

@@ -14,7 +14,10 @@ binary cannot start on the Xiaomi 15 stock kernel without one small patch:
   `Error testing state on device Some("/dev/dri/card0") (Invalid argument)`.
   The patch reorders the returned plane handles so plane `129` is preferred
   when both plane `97` and plane `129` exist (a Xiaomi 15 / SM8750-specific
-  workaround; other devices keep the kernel order).
+  workaround; other devices keep the kernel order). It also hides the demura
+  HFC skip-blending plane IDs listed in `HYPERLINUX_DEMURA_PLANES` from
+  Denial's plane pool, so Denial's inherited-plane cleanup/overlays never
+  reset the pre-attached HFC planes (see [`../demura/`](../demura/)).
 
 - **`patches/0002-libinput-path-fallback.patch`** — adds an opt-in
   `DENIAL_LIBINPUT_PATH=1` path in `init_libinput` that constructs libinput

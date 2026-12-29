@@ -1,8 +1,8 @@
 diff --git a/compositor/drm/src/control/mod.rs b/compositor/drm/src/control/mod.rs
-index a8b03a1..0adc82d 100644
+index a8b03a1..20483d1 100644
 --- a/compositor/drm/src/control/mod.rs
 +++ b/compositor/drm/src/control/mod.rs
-@@ -170,7 +170,19 @@ pub trait Device: super::Device {
+@@ -170,7 +170,32 @@ pub trait Device: super::Device {
      fn plane_handles(&self) -> io::Result<Vec<plane::Handle>> {
          let mut planes = Vec::new();
          let _ = ffi::mode::get_plane_resources(self.as_fd(), Some(&mut planes))?;
@@ -17,6 +17,19 @@ index a8b03a1..0adc82d 100644
 +            if pos > 0 && handles.iter().any(|h| u32::from(*h) == 97) {
 +                let preferred = handles.remove(pos);
 +                handles.insert(0, preferred);
++            }
++        }
++        // HyperLinux demura: keep the panel calibration HFC skip-blending planes
++        // attached by the pre-takeover helper out of Denial's plane pool, so
++        // release_inherited_planes / overlays / plane-color never reset or
++        // reuse them. HYPERLINUX_DEMURA_PLANES is a comma-separated id list.
++        if let Ok(planes) = std::env::var("HYPERLINUX_DEMURA_PLANES") {
++            let hidden: Vec<u32> = planes
++                .split(',')
++                .filter_map(|value| value.trim().parse::<u32>().ok())
++                .collect();
++            if !hidden.is_empty() {
++                handles.retain(|handle| !hidden.contains(&u32::from(*handle)));
 +            }
 +        }
 +        Ok(handles)

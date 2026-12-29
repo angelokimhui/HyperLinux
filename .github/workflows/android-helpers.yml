@@ -1,0 +1,71 @@
+name: android-helpers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'custom/demura/**'
+      - 'custom/return-chord/return-chord.c'
+      - 'custom/return-chord/build.sh'
+      - 'custom/camera/**'
+      - '.github/workflows/android-helpers.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android helper binaries (aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate Android NDK
+        id: ndk
+        run: |
+          set -eu
+          ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$ndk" ] || [ ! -d "$ndk" ]; then
+            base="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            ndk=$(find "$base/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)
+          fi
+          [ -n "$ndk" ] && [ -d "$ndk" ] || { echo "Android NDK not found" >&2; exit 1; }
+          host=$(ls -d "$ndk/toolchains/llvm/prebuilt/"* | head -1)
+          echo "ndk=$ndk" >> "$GITHUB_OUTPUT"
+          echo "host=$host" >> "$GITHUB_OUTPUT"
+          echo "cc=$host/bin/aarch64-linux-android29-clang" >> "$GITHUB_OUTPUT"
+          echo "sys=$host/sysroot/usr/lib/aarch64-linux-android/29" >> "$GITHUB_OUTPUT"
+
+      - name: Build demura helper
+        run: |
+          set -eu
+          mkdir -p out
+          CC="${{ steps.ndk.outputs.cc }}" bash custom/demura/build.sh
+          cp custom/demura/bin/hyperlinux-demura out/
+
+      - name: Build return-chord monitor
+        run: |
+          set -eu
+          mkdir -p out
+          "${{ steps.ndk.outputs.cc }}" -O2 -Wall -Wextra -Werror \
+            -o out/hyperlinux-return-chord custom/return-chord/return-chord.c
+
+      - name: Build camera helper
+        run: |
+          set -eu
+          mkdir -p out
+          "${{ steps.ndk.outputs.cc }}" -O2 -w -I custom/camera \
+            -o out/hyperlinux-camera.bin \
+            custom/camera/hyperlinux-camera.c custom/camera/hostlinks-camera.c \
+            -L"${{ steps.ndk.outputs.sys }}" \
+            -lcamera2ndk -lmediandk -landroid -lbinder_ndk -llog -lpthread -ldl
+          ls -l out
+          sha256sum out/*
+
+      - name: Upload Android helpers
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-helpers-aarch64
+          path: out/*
+          if-no-files-found: error

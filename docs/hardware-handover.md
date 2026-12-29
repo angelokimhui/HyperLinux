@@ -53,9 +53,14 @@ remain valid during the session.
 
 ## Display and input
 
-- **Display:** Denial owns `/dev/dri/card0` via the guarded takeover;
-  calibration/demura HFC planes are not yet ported (known issue, lower
-  priority). See [backend-status.md](backend-status.md).
+- **Display:** Denial owns `/dev/dri/card0` via the guarded takeover. Demura
+  backend is implemented in [`custom/demura/`](../custom/demura/): the
+  supervisor snapshots the live HyperOS calibration properties + HFC
+  skip-blending planes before stopping anything, pre-attaches them in one
+  atomic commit before Denial starts, and Denial hides those HFC plane IDs via
+  `HYPERLINUX_DEMURA_PLANES` so its own commits leave them attached. Pending
+  on-screen verification after the next guarded session. See
+  [backend-status.md](backend-status.md).
 - **Touch/keys:** libinput enumerates `/dev/input/event*`; because the chroot
   has no udevd, the supervisor writes minimal udev database entries in the
   volatile `/run/udev/data` tmpfs. `DENIAL_LIBINPUT_PATH=1` selects the

@@ -12,6 +12,7 @@ seen as `/mnt/host/custom` inside the chroot).
 | [`rootfs/`](rootfs/) | Debian 13 trixie arm64 rootfs provisioning: `provision.sh`, Denial signed-repo setup, `90-hyperlinux.conf` outputs config/drop-in, headless diagnostic |
 | [`return-chord/`](return-chord/) | Static volume-key return monitor (`hyperlinux-return-chord`, bionic/aarch64) built from source: reads `/dev/input/event*` and writes `return.request` after holding Volume Up+Down for 1 s |
 | [`camera/`](camera/) | Android-side Camera2 NDK camera handover helper (`hyperlinux-camera`): lens capabilities + NV12 preview/still bridge over a stage socket (verified `--capabilities` pre-takeover) |
+| [`demura/`](demura/) | Panel demura helper (`hyperlinux-demura`): snapshots live HyperOS calibration/HFC skip-blending planes and pre-attaches them before Denial starts (adapts Hyper-iOS MIT panel relay; `--apply` added) |
 
 ## What is patched / custom-built
 

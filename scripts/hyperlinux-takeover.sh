@@ -410,6 +410,40 @@ setup_chroot_udev() {
   log "udev: initialized minimal /run/udev database for ${_n} input event devices"
 }
 
+save_demura_snapshot() {
+  [ "${HYPERLINUX_DEMURA:-1}" = 1 ] || { log "demura: snapshot disabled"; return 0; }
+  _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
+  if [ ! -x "$_dbin" ]; then
+    log "demura: helper missing at $_dbin; skipping panel calibration snapshot"
+    return 0
+  fi
+  mkdir -p "$STAGE/logs" 2>/dev/null || true
+  rm -f "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" 2>/dev/null || true
+  : > "$STAGE/logs/demura.log" 2>/dev/null || true
+  if "$_dbin" --save-calib "$STAGE/logs/calib.bin" --save-hfc "$STAGE/logs/hfc.bin" >>"$STAGE/logs/demura.log" 2>&1; then
+    log "demura: captured live calibration/HFC snapshot (before stopping HyperOS)"
+  else
+    log "demura: snapshot failed; continuing without demura (see logs/demura.log)"
+  fi
+}
+
+apply_demura() {
+  DEMURA_PLANES=""
+  [ "${HYPERLINUX_DEMURA:-1}" = 1 ] || return 0
+  _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
+  [ -x "$_dbin" ] || return 0
+  if [ ! -s "$STAGE/logs/calib.bin" ] || [ ! -s "$STAGE/logs/hfc.bin" ]; then
+    log "demura: no fresh snapshot; skipping apply"
+    return 0
+  fi
+  if "$_dbin" --apply "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1; then
+    DEMURA_PLANES=$(grep -m1 '^HYPERLINUX_DEMURA_PLANES=' "$STAGE/logs/demura.env" 2>/dev/null | cut -d= -f2-)
+    log "demura: calibration/HFC attached before Denial start (hidden planes=${DEMURA_PLANES:-none})"
+  else
+    log "demura: apply failed; continuing without demura (see logs/demura.log)"
+  fi
+}
+
 log_network_state() {
   _label="$1"
   _log="$STAGE/logs/network.log"
@@ -517,6 +551,7 @@ start_denial() {
         PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
+        HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
         /usr/bin/deniald --device /dev/dri/card0 --output-config /root/.config/denial/outputs.conf \
         --software-rendering >>"$DENIAL_LOG" 2>&1 &
@@ -525,6 +560,7 @@ start_denial() {
         PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
+        HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
         MESA_LOADER_DRIVER_OVERRIDE=zink \
         VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
@@ -546,6 +582,7 @@ start_denial() {
       XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
+      HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
       DENIAL_SHELL_PROFILE=mobile DENIAL_POLKIT_AGENT=0 \
       RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
@@ -557,6 +594,7 @@ start_denial() {
       XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
+      HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
       MESA_LOADER_DRIVER_OVERRIDE=zink \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
@@ -642,6 +680,7 @@ cmd_run() {
   CHORD_PID=""
   CHORD_RESTARTS=0
   CAMERA_PID=""
+  DEMURA_PLANES=""
   UI_STOPPED=0
   RESTORING=0
   log "takeover supervisor $VERSION starting (pid $$, stage $STAGE, mode=${HYPERLINUX_MODE:-denial})"
@@ -668,6 +707,7 @@ cmd_run() {
   trap on_signal INT TERM HUP
 
   log_network_state "before-takeover"
+  save_demura_snapshot
   # Arm the return chord before stopping anything so it is live immediately.
   start_return_chord
   pause_wpa_supplicant
@@ -707,6 +747,7 @@ cmd_run() {
   sleep 0.5
   log "surfaceflinger=$(tprop init.svc.surfaceflinger) composer=$(tprop init.svc.vendor.qti.hardware.display.composer)"
 
+  apply_demura
   mount_rootfs
   install_output_config
   prepare_network

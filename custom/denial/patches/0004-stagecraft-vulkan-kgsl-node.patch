@@ -1,0 +1,28 @@
+diff --git a/compositor/stagecraft/src/device.rs b/compositor/stagecraft/src/device.rs
+index 8d050b1..755175b 100644
+--- a/compositor/stagecraft/src/device.rs
++++ b/compositor/stagecraft/src/device.rs
+@@ -953,6 +953,23 @@ fn drm_node_version(
+     extensions: &[vk::ExtensionProperties],
+ ) -> Option<u32> {
+     if !has_extension(extensions, ash::ext::physical_device_drm::NAME) {
++        // HyperLinux: Turnip's kgsl backend (Adreno 830 on the stock Android
++        // kernel) does not expose VK_EXT_physical_device_drm, so there is no
++        // render/primary major:minor to match. The supervisor explicitly opts
++        // in with VK_DRIVER_FILES pinned to the freedreno/Turnip ICD; accept
++        // that device here so Stagecraft can render with Vulkan instead of
++        // falling back to zink/Impeller GLES.
++        if std::env::var_os("HYPERLINUX_VULKAN_NO_DRM_NODE")
++            .is_some_and(|value| value == "1")
++        {
++            let properties = unsafe { instance.get_physical_device_properties(physical) };
++            let name = properties.device_name_as_c_str().unwrap_or(c"");
++            if name.to_string_lossy().to_ascii_lowercase().contains("adreno")
++                || name.to_string_lossy().to_ascii_lowercase().contains("turnip")
++            {
++                return Some(properties.api_version);
++            }
++        }
+         return None;
+     }
+     let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();

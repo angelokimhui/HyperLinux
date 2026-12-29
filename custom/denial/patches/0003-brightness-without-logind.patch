@@ -1,0 +1,44 @@
+diff --git a/compositor/system-controls/src/system_controls/brightness.rs b/compositor/system-controls/src/system_controls/brightness.rs
+index 087d5a2..f5d3563 100644
+--- a/compositor/system-controls/src/system_controls/brightness.rs
++++ b/compositor/system-controls/src/system_controls/brightness.rs
+@@ -397,15 +397,23 @@ struct BacklightDevice {
+ }
+ 
+ struct BacklightWorker {
+-    connection: zbus::blocking::Connection,
++    /// Optional logind connection for systems where the session user may not
++    /// write the backlight sysfs directly. HyperLinux runs as root in a chroot
++    /// without D-Bus/logind, so direct sysfs writes are used when available.
++    connection: Option<zbus::blocking::Connection>,
+     displays: HashMap<String, BacklightDevice>,
+     cached_file: Option<(PathBuf, fs::File)>,
+ }
+ 
+ impl BacklightWorker {
+     fn start() -> Result<Self, String> {
+-        let connection = denial_platform::bus::blocking_system()
+-            .map_err(|error| format!("could not connect to logind: {error}"))?;
++        let connection = match denial_platform::bus::blocking_system() {
++            Ok(connection) => Some(connection),
++            Err(error) => {
++                info!(%error, "logind system bus unavailable; using direct sysfs backlight writes");
++                None
++            }
++        };
+         let mut worker = Self {
+             connection,
+             displays: HashMap::new(),
+@@ -474,8 +482,11 @@ impl BrightnessProvider for BacklightWorker {
+             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+             Err(error) => return Err(format!("kernel backlight write failed: {error}")),
+         }
++        let Some(connection) = self.connection.as_ref() else {
++            return Err("kernel backlight write was denied and logind is unavailable".to_owned());
++        };
+         let proxy = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(
+-            &self.connection,
++            connection,
+         )
+         .destination("org.freedesktop.login1")
+         .and_then(|builder| builder.path("/org/freedesktop/login1/session/auto"))

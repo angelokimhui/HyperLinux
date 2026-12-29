@@ -1,0 +1,19 @@
+From: HyperLinux <https://github.com/angelokimhui/HyperLinux>
+Subject: [PATCH] gallium: build dril target when freedreno kgsl KMD is enabled
+
+Mesa 26 only enters src/gallium/targets/dril when GLX is DRI or the X11
+platform is enabled. A Wayland-only build with -Dfreedreno-kmds=kgsl still
+wants libdril_dri.so so that the kgsl_dri.so / msm_dri.so / zink_dri.so
+megadrivers are produced (and installed) without dragging in X11.
+
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -161,7 +161,7 @@
+   subdir('egl')
+ endif
+ if with_gallium
+-  if with_glx == 'dri' or with_platform_x11
++  if with_glx == 'dri' or with_platform_x11 or freedreno_kmds.contains('kgsl')
+     subdir('gallium/targets/dril')
+   endif
+ endif

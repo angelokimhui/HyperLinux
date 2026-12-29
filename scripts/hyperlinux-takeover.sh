@@ -586,7 +586,6 @@ start_denial() {
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
-      HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
         /usr/bin/deniald --device /dev/dri/card0 --output-config /root/.config/denial/outputs.conf \
@@ -597,7 +596,6 @@ start_denial() {
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
-      HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         MESA_LOADER_DRIVER_OVERRIDE=zink \
         VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \

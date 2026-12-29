@@ -1097,6 +1097,7 @@ cmd_run() {
   DEMURA_RETRY=0
   UI_STOPPED=0
   RESTORING=0
+  KEEP_SS_PID=""
   log "takeover supervisor $VERSION starting (pid $$, stage $STAGE, mode=${HYPERLINUX_MODE:-denial})"
   rm -f "$RETURN_FILE" "$OK_FILE" "$STAGE/logs/session.pid" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true
   echo $$ > "$PID_FILE"
@@ -1133,6 +1134,8 @@ cmd_run() {
     # SurfaceFlinger/composer still frees DRM/KMS for Denial. Hang-kick runs as
     # a safety net in case system_server dies while its display is gone.
     log "keeping HyperOS framework alive (network/telephony path stays up); stopping display owners only"
+    set -- $(pidof system_server 2>/dev/null)
+    KEEP_SS_PID="${1:-}"
   else
     pause_wpa_supplicant
     log "stopping HyperOS framework (zygote) and display (SurfaceFlinger, composer)"
@@ -1190,6 +1193,13 @@ cmd_run() {
     if [ -f "$RETURN_FILE" ]; then
       log "return requested"
       break
+    fi
+    if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ] && [ -n "${KEEP_SS_PID:-}" ]; then
+      set -- $(pidof system_server 2>/dev/null)
+      if [ "${1:-}" != "$KEEP_SS_PID" ]; then
+        log "framework: system_server died/restarted during kept-framework session; returning"
+        break
+      fi
     fi
     if [ "${HYPERLINUX_MODE:-denial}" = "denial" ] && [ "${HYPERLINUX_HEALTH_CHECK:-1}" = 1 ]; then
       _now=$(date +%s 2>/dev/null || echo 0)

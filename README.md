@@ -12,6 +12,8 @@ HyperLinux runs a real Linux userspace directly on the phone's Android GKI kerne
 
 The desktop/phone shell is **[Denial](https://github.com/denialwm/denial)** (Rust/Smithay Wayland compositor with a touch-first mobile shell).
 
+**Shipped as a standalone Android app** (`com.angelokimhui.hyperlinux`) — not via Termux. The app manages the rootfs/runtime payloads, runs the bundled takeover/return scripts with temporary root, and shows the session logs. Termux is only a development scratch shell.
+
 > Status: **scaffold** — architecture and base decisions are documented; no rootfs or takeover scripts are in this repo yet.
 
 ## Why this is simpler than Hyper-iOS
@@ -35,6 +37,7 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 | Path | Contents |
 | --- | --- |
 | [`docs/safety.md`](docs/safety.md) | Hard invariants: locked bootloader, temporary root, no system modification |
+| [`docs/app.md`](docs/app.md) | Standalone Android app: payload management, bundled scripts, session flow, CI packaging |
 | [`docs/architecture.md`](docs/architecture.md) | Takeover flow, session layout, display/KMS, GPU, networking, safety rules |
 | [`docs/base-rootfs.md`](docs/base-rootfs.md) | Debian 13 arm64 rootfs + Denial WM package plan |
 | [`scripts/probe-device.sh`](scripts/probe-device.sh) | Read-only device capability probe (kgsl, DRM, namespaces, root) |
@@ -42,11 +45,12 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 ## Roadmap
 
 1. **Probe** — read-only checks on device (`scripts/probe-device.sh`).
-2. **Rootfs** — build/cache a minimal Debian 13 arm64 rootfs, chroot, terminal over the display relay.
+2. **Rootfs** — build/cache a minimal Debian 13 arm64 rootfs, chroot, backend tests without screen takeover.
 3. **Takeover** — port the Hyper-iOS takeover/return scripts, cooldown and RescueParty reset.
 4. **Denial** — start `denial-session` (software rendering first) on the taken-over display.
-5. **GPU** — Mesa Turnip via `kgsl` for Adreno 830; evaluate direct KMS scanout vs relay.
-6. **Polish** — networking bridge, audio, power/blanking, packaging.
+5. **GPU** — Mesa Turnip via `kgsl` for Adreno 830 (Mesa built with `-Dfreedreno-kmds=kgsl`); evaluate direct KMS scanout vs relay.
+6. **App** — standalone HyperLinux Android app ships rootfs/Mesa payloads + bundled scripts (no Termux).
+7. **Polish** — networking bridge, audio, power/blanking, releases.
 
 ## Related
 

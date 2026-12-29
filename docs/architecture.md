@@ -100,6 +100,10 @@ Start with **A with software rendering** for the first Denial bring-up; fall bac
 - The Linux session uses the existing `wlan0` IP; write `resolv.conf` with the current DNS servers (or a local resolver) because `netd`'s resolver is gone with the framework.
 - Optional later: NetworkManager inside the rootfs managing `wlan0` directly.
 
+## Shipping (app, not Termux)
+
+The user-facing product is a standalone Android app (`com.angelokimhui.hyperlinux`): it downloads/imports and verifies the rootfs + Mesa-kgsl payloads into the shared Download cache, extracts them into `/data/local/tmp/hyperlinux/`, and runs the bundled takeover/return scripts as root. Termux is only a development shell; no user-facing step may depend on Termux binaries or its prefix. See [app.md](app.md).
+
 ## What is retired from Hyper-iOS
 
 - iKernel, iDroid fork, Metal2Vulkan/Reims GPU host, SwiftUI/RenderBox tuning, iOS IPSW preparation, app-side panel-link client for iOS frames.

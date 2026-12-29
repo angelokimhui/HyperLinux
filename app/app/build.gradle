@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+def repoRoot = rootProject.projectDir.parentFile
+def generatedAssetsDir = layout.buildDirectory.dir('generated/hyperlinuxAssets')
+def buildVersionName = (findProperty('versionName') ?: '0.1.0').toString()
+
+android {
+    namespace 'com.angelokimhui.hyperlinux'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'com.angelokimhui.hyperlinux'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName buildVersionName
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            // Signed with the debug key for scaffold builds; replace with the
+            // dedicated public keystore before the first tagged release.
+            signingConfig signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Bundle the canonical root-side scripts so the app and CLI workflows never drift.
+def syncScripts = tasks.register('syncScripts', Copy) {
+    from(new File(repoRoot, 'scripts')) {
+        include '*.sh'
+        into 'scripts'
+    }
+    into generatedAssetsDir
+}
+
+android.sourceSets.main.assets.srcDirs += [generatedAssetsDir.get().asFile]
+
+tasks.named('preBuild').configure {
+    dependsOn syncScripts
+}

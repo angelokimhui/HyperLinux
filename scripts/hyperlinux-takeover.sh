@@ -31,6 +31,7 @@
 #   HYPERLINUX_SESSION_TIMEOUT=SEC   Auto-return after SEC seconds of session (0 = off)
 #   HYPERLINUX_CHORD_MS=MS           Volume Up+Down hold time (default 1000 ms)
 #   HYPERLINUX_CAMERA_BRIDGE=1       Start the Camera2 NDK bridge on logs/camera.sock
+#   HYPERLINUX_DEMURA=0              Disable panel calibration/HFC pre-attach (default 1)
 set -u
 
 VERSION="0.1.0"
@@ -303,6 +304,7 @@ cmd_start() {
     HYPERLINUX_CHORD_MS="${HYPERLINUX_CHORD_MS:-1000}" \
     DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
     HYPERLINUX_CAMERA_BRIDGE="${HYPERLINUX_CAMERA_BRIDGE:-0}" \
+    HYPERLINUX_DEMURA="${HYPERLINUX_DEMURA:-1}" \
     "$_setsid" sh "$SELF" run </dev/null >>"$LOG_FILE" 2>&1 &
   _i=0
   while [ "$_i" -lt 30 ] && [ ! -f "$SESSION_FILE" ]; do

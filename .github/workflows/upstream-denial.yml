@@ -1,0 +1,77 @@
+name: upstream-denial
+
+on:
+  schedule:
+    # Check daily for new denialwm/denial releases.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-check:
+    name: Check denialwm/denial upstream
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream release and patch applicability
+        id: check
+        run: |
+          set +e
+          bash custom/denial/sync-upstream.sh --check | tee upstream-check.log
+          rc=${PIPESTATUS[0]}
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Denial upstream sync check"
+            echo '```'
+            cat upstream-check.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -eq 1 ]; then
+            echo "::error::upstream check failed"
+            exit 1
+          fi
+
+      - name: Update pin and open/update PR
+        if: steps.check.outputs.rc == '10'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +e
+          bash custom/denial/sync-upstream.sh --update | tee upstream-update.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 10 ] && [ "$rc" -ne 0 ]; then
+            echo "::error::upstream update failed (patch conflict); rebase custom/denial/patches manually"
+            exit 1
+          fi
+          ver=$(awk -F= '$1=="DENIAL_VERSION"{print $2}' custom/denial/upstream.env)
+          branch="upstream-denial-$ver"
+          if git diff --quiet -- custom/denial/upstream.env; then
+            echo "upstream.env already pinned to $ver"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$branch"
+          git add custom/denial/upstream.env
+          git commit -m "denial: sync upstream pin to $ver"
+          git push -f origin "HEAD:refs/heads/$branch"
+          existing=$(gh pr list --head "$branch" --json number --jq '.[0].number' 2>/dev/null || true)
+          if [ -n "$existing" ]; then
+            gh pr comment "$existing" --body "Upstream check refreshed the pin to Denial $ver."
+          else
+            gh pr create --base main --head "$branch" \
+              --title "denial: sync upstream pin to $ver" \
+              --body "Automated check found denialwm/denial $ver and all custom/denial/patches still apply cleanly. Review and merge to rebuild via custom-build."
+          fi
+
+      - name: Report patch conflict
+        if: steps.check.outputs.rc == '20'
+        run: |
+          echo "::error::denialwm/denial has a newer release but custom/denial/patches conflict; rebase patches manually"
+          exit 1

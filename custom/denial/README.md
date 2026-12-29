@@ -73,5 +73,30 @@ by `provision.sh`; Mesa's GPU path is supplied by the custom Mesa payload in
 Flutter bundle remain the distribution versions.
 
 To build against a public fork of Denial, fork `denialwm/denial`, check out
-`v0.7.12`, apply `patches/0001-msm-prefer-plane-129.patch`, and update
-`SHA256` / `TARBALL` in `build.sh` if you switch to a tarball of the fork.
+the pinned tag, apply `patches/*.patch`, and update `upstream.env` (or pass
+`DENIAL_TARBALL_URL` / `DENIAL_SHA256` to `build.sh`).
+
+## Syncing with upstream denialwm/denial
+
+The pinned upstream release lives in [`upstream.env`](upstream.env) (version,
+tarball URL and SHA-256); `build.sh` reads it automatically. To check for and
+adopt a new upstream release without losing the HyperLinux patches:
+
+```sh
+bash custom/denial/sync-upstream.sh --check   # test patches against latest release
+bash custom/denial/sync-upstream.sh --update  # update upstream.env when patches apply
+```
+
+`sync-upstream.sh --check` exits `0` when already up to date, `10` when a newer
+release exists and all patches apply cleanly, `20` when patches conflict, and
+`1` on a network/other error. `--update` rewrites `upstream.env` only in the
+clean case; rebuild with `custom/denial/build.sh` or the `custom-build`
+workflow (`workflow_dispatch` or push under `custom/denial/`) and test the
+new `deniald` before deploying.
+
+`.github/workflows/upstream-denial.yml` runs this check daily (and on
+`workflow_dispatch`). When a newer upstream release exists and the patches
+still apply, it opens/updates a PR bumping `upstream.env`; if a patch
+conflicts, the workflow fails with an error so the patch can be rebased. Also
+run `git log`/checks on `denialwm/denial` `main` before adopting changes; a
+new tag or merged `main` change is picked up the same way.

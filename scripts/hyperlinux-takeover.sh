@@ -841,14 +841,14 @@ pre_denial_dpms() {
     return 0
   fi
   [ -x "$R/usr/bin/modetest" ] || { log "display: modetest missing; skipping pre-Denial DPMS"; return 0; }
-  _cl=$(chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm -c 2>&1 || true)
+  _cl=$(chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm_drm -c 2>&1 || true)
   _cid=$(printf '%s\n' "$_cl" | awk '$1 ~ /^[0-9]+$/ && /DSI-1/ {print $1; exit}')
   if [ -z "$_cid" ]; then
     log "display: pre-DPMS could not find DSI-1 connector; skipping"
     return 0
   fi
   log "display: pre-DPMS powering off DSI-1 connector $_cid before Denial starts"
-  if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm -w "$_cid:DPMS:3"       >"$STAGE/logs/pre-dpms.log" 2>&1; then
+  if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm_drm -w "$_cid:DPMS:3"       >"$STAGE/logs/pre-dpms.log" 2>&1; then
     log "display: pre-DPMS off accepted (panel dark until Denial powers on)"
   else
     log "display: pre-DPMS modetest off failed (see logs/pre-dpms.log)"

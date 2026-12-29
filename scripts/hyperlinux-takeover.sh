@@ -535,6 +535,10 @@ log_network_state() {
     echo "=== $_label $(date 2>/dev/null || echo '--:--:--') ==="
     ip -o addr 2>/dev/null | grep -E 'inet ' || true
     ip route 2>/dev/null || true
+    echo "-- policy rules (head) --"
+    ip rule 2>/dev/null | head -15 || true
+    echo "-- table 51820 --"
+    ip route show table 51820 2>/dev/null || true
     echo "-- resolv.conf --"
     cat "$R/etc/resolv.conf" 2>/dev/null || true
     echo "-- services --"

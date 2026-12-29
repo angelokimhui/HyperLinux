@@ -45,6 +45,10 @@ install -m 0644 "$SCRIPT_DIR/90-hyperlinux.conf" \
 install -m 0644 "$SCRIPT_DIR/90-hyperlinux.conf" \
   /root/.config/denial/outputs.conf
 
+# HyperLinux network Wi-Fi/SIM status CLI (reads /run/hyperlinux/network).
+install -d -m 0755 /usr/local/bin
+install -m 0755 "$SCRIPT_DIR/hyperlinux-network-status" /usr/local/bin/hyperlinux-network-status
+
 # Seed Denial shell settings for the phone: keep the panel awake during bring-up
 # instead of the mobile default 30 s DPMS/lock (Denial has no working lock
 # screen authentication in the chroot anyway). Existing user settings are kept.

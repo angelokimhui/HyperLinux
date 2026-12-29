@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+"""Show HyperLinux's captured Android Wi-Fi and SIM/cellular state."""
+import json
+import os
+import sys
+
+DIRS = ("/run/hyperlinux/network", "/etc/hyperlinux/network")
+
+
+def find(name):
+    for d in DIRS:
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def load(name):
+    p = find(name)
+    if not p:
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def main():
+    state = load("state.json")
+    wifi = load("wifi.json")
+    cell = load("cellular.json")
+    if state is None and wifi is None and cell is None:
+        print("No network state captured (start a HyperLinux session first).", file=sys.stderr)
+        return 1
+    if "--json" in sys.argv:
+        json.dump({"state": state, "wifi": wifi, "cellular": cell}, sys.stdout, indent=2)
+        print()
+        return 0
+    if state:
+        print(f"Primary: {state.get('primary_interface') or 'none'}")
+        for iface in state.get("interfaces", []):
+            print(
+                f"  {iface['name']} ({iface.get('transport')}): {iface.get('address')} "
+                f"via {iface.get('gateway')} metric {iface.get('metric')}"
+            )
+        dns = state.get("dns") or []
+        if dns:
+            print("DNS: " + ", ".join(dns))
+    if wifi:
+        if wifi.get("associated"):
+            print(
+                f"Wi-Fi: {wifi.get('ssid')} [{wifi.get('bssid')}] "
+                f"{wifi.get('rssi')} dBm, {wifi.get('frequency')} MHz, "
+                f"{wifi.get('link_speed')} Mb/s, {wifi.get('standard')}, "
+                f"{len(wifi.get('scans', []))} scan result(s)"
+            )
+        else:
+            print(f"Wi-Fi: not associated (powered={wifi.get('powered')})")
+        scans = wifi.get("scans") or []
+        for s in sorted(scans, key=lambda x: x.get("rssi", -999), reverse=True)[:8]:
+            print(f"  {s.get('rssi'):>4} dBm  {s.get('frequency'):>5} MHz  {s.get('ssid')}")
+    if cell:
+        print(
+            f"Cellular: data slot {cell.get('data_slot', 1) + 1}, "
+            f"mobile data {'on' if cell.get('mobile_data') else 'off'}"
+        )
+        for sim in cell.get("sims", []):
+            status = {0: "absent", 2: "no service", 5: "connected"}.get(sim.get("status"), "unknown")
+            net = sim.get("network") or "-"
+            if sim.get("type"):
+                net += f" (type {sim['type']})"
+            print(f"  SIM {sim.get('slot', 0) + 1}: {sim.get('carrier') or '-'} {net}, {status}, bars {sim.get('bars', 0)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

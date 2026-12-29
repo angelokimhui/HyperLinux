@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'custom/demura/**'
+      - 'custom/network/**'
       - 'custom/return-chord/return-chord.c'
       - 'custom/return-chord/build.sh'
       - 'custom/camera/**'
@@ -43,6 +44,13 @@ jobs:
           mkdir -p out
           CC="${{ steps.ndk.outputs.cc }}" bash custom/demura/build.sh
           cp custom/demura/bin/hyperlinux-demura out/
+
+      - name: Build network helper
+        run: |
+          set -eu
+          mkdir -p out
+          CC="${{ steps.ndk.outputs.cc }}" bash custom/network/build.sh
+          cp custom/network/bin/hyperlinux-network out/
 
       - name: Build return-chord monitor
         run: |

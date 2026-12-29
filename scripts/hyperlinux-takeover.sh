@@ -211,6 +211,7 @@ RETURN_FILE="$STAGE/logs/return.request"
 OK_FILE="$STAGE/logs/display_ok"
 LOG_FILE="$STAGE/logs/takeover.log"
 DENIAL_LOG="$STAGE/logs/denial.log"
+NETWORK_BIN="$STAGE/custom/network/bin/hyperlinux-network"
 COOLDOWN_FILE="$STAGE/markers/last-return"
 
 takeover_supervisor_alive() {
@@ -281,6 +282,10 @@ cmd_start() {
       refuse "a stale takeover session marker exists; run hyperlinux-ctl.sh return first"
     fi
   fi
+
+  # Remove any private route rule/table left by a crashed session before
+  # touching anything, so HyperOS traffic is never policed by a stale table.
+  cleanup_network
 
   _cooldown_s=180
   if [ "${HYPERLINUX_ALLOW_RAPID_SWITCH:-0}" != "1" ] && [ -r "$COOLDOWN_FILE" ]; then
@@ -379,6 +384,12 @@ install_output_config() {
   cp "$_src" "$R/etc/denial/outputs.conf.d/90-hyperlinux.conf"
   chmod 0644 "$R/etc/denial/outputs.conf.d/90-hyperlinux.conf"
   log "outputs: installed HyperLinux Denial output config (scale/disabled Virtual connectors)"
+  _tool="$STAGE/custom/rootfs/hyperlinux-network-status"
+  if [ -f "$_tool" ]; then
+    mkdir -p "$R/usr/local/bin"
+    cp "$_tool" "$R/usr/local/bin/hyperlinux-network-status" 2>/dev/null || true
+    chmod 0755 "$R/usr/local/bin/hyperlinux-network-status" 2>/dev/null || true
+  fi
 }
 
 # libinput uses a udev context; libudev only considers input devices
@@ -537,26 +548,54 @@ log_network_state() {
 # netd's resolver is tied to the stopped framework; resolv.conf needs real
 # nameservers (local router DNS first, public fallback).
 prepare_network() {
-  _dns=$(dumpsys connectivity 2>/dev/null |
-    sed -n 's/.*DnsAddresses: \[\([^]]*\)\].*/\1/p' |
-    tr ' ,' '\n\n' | grep -E '^/[0-9A-Fa-f:.]+$' |
-    while IFS= read -r _a; do printf '%s\n' "${_a#/}"; done |
-    sort -u || true)
-  mkdir -p "$R/etc"
+  mkdir -p "$STAGE/logs" "$STAGE/network" "$R/etc"
+  if [ "${HYPERLINUX_NETWORK:-1}" = 1 ] && [ -x "$NETWORK_BIN" ]; then
+    if ! "$NETWORK_BIN" --prepare "$STAGE" "$R" >>"$STAGE/logs/network.log" 2>&1; then
+      log "network: prepare helper failed; falling back to DNS snapshot"
+    fi
+  fi
+  if [ ! -s "$STAGE/network/dns" ] && [ "${HYPERLINUX_NETWORK:-1}" = 1 ]; then
+    _dns=$(dumpsys connectivity 2>/dev/null |
+      sed -n 's/.*DnsAddresses: \[\([^]]*\)\].*/\1/p' |
+      tr ' ,' '\n\n' | grep -E '^/[0-9A-Fa-f:.]+$' |
+      while IFS= read -r _a; do printf '%s\n' "${_a#/}"; done |
+      sort -u || true)
+    {
+      for _a in $_dns; do echo "nameserver $_a"; done
+      echo "nameserver 1.1.1.1"
+      echo "nameserver 8.8.8.8"
+    } > "$STAGE/network/dns"
+  fi
+  if [ ! -s "$STAGE/network/dns" ]; then
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$STAGE/network/dns"
+  fi
+}
+
+apply_network() {
+  mkdir -p "$R/etc" "$R/run/hyperlinux/network" "$R/etc/hyperlinux"
+  if [ "${HYPERLINUX_NETWORK:-1}" = 1 ] && [ -x "$NETWORK_BIN" ]; then
+    "$NETWORK_BIN" --apply "$STAGE" "$R" >>"$STAGE/logs/network.log" 2>&1 ||
+      log "network: apply helper failed; writing DNS/state fallback"
+  fi
   {
     echo "# HyperLinux: DNS captured from Android connectivity before takeover"
-    _seen=" "
-    for _a in $_dns; do
-      case "$_seen" in *" $_a "*) continue ;; esac
-      _seen="$_seen$_a "
-      echo "nameserver $_a"
-    done
-    echo "nameserver 1.1.1.1"
-    echo "nameserver 8.8.8.8"
+    cat "$STAGE/network/dns" 2>/dev/null || printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n'
   } > "$R/etc/resolv.conf"
   chmod 0644 "$R/etc/resolv.conf"
+  for _f in state.json wifi.json cellular.json cellular.bin status.txt plan dns; do
+    [ -f "$STAGE/network/$_f" ] || continue
+    cp "$STAGE/network/$_f" "$R/run/hyperlinux/network/$_f" 2>/dev/null || true
+    cp "$STAGE/network/$_f" "$R/etc/hyperlinux/$_f" 2>/dev/null || true
+  done
   sync 2>/dev/null || true
   log_network_state "session-start"
+}
+
+cleanup_network() {
+  if [ "${HYPERLINUX_NETWORK:-1}" = 1 ] && [ -x "$NETWORK_BIN" ]; then
+    "$NETWORK_BIN" --cleanup "$STAGE" "$R" >>"$STAGE/logs/network.log" 2>&1 ||
+      log "network: cleanup helper failed"
+  fi
 }
 
 CHROOT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -782,6 +821,7 @@ restore_hyperos() {
   rm -f "$RETURN_FILE" 2>/dev/null || true
   stop_session
   cleanup_demura
+  cleanup_network
   umount_rootfs
   if [ "${UI_STOPPED:-0}" = 1 ]; then
     if start_hyperos_ui; then
@@ -843,6 +883,7 @@ cmd_run() {
   trap on_signal INT TERM HUP
 
   log_network_state "before-takeover"
+  prepare_network
   save_demura_snapshot
   # Arm the return chord before stopping anything so it is live immediately.
   start_return_chord
@@ -886,7 +927,7 @@ cmd_run() {
   apply_demura
   mount_rootfs
   install_output_config
-  prepare_network
+  apply_network
   setup_chroot_udev
   start_camera_bridge
   start_denial
@@ -938,6 +979,7 @@ recover_hyperos_ui() {
     kill -KILL "$_p" 2>/dev/null || true
   done
   cleanup_demura
+  cleanup_network
   umount_rootfs
   if start_hyperos_ui; then
     log_network_state "after-recover"

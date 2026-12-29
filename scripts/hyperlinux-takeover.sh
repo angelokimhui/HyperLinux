@@ -778,20 +778,44 @@ network_self_test() {
     echo "=== self-test $(date 2>/dev/null || echo '--:--:--') ==="
     chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/ip route get 1.1.1.1 2>&1 || true
     chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/python3 - <<'PYNET' 2>&1 || true
-import socket
+import socket, struct
 for host, port in (("1.1.1.1", 80), ("8.8.8.8", 53)):
     try:
-        s = socket.create_connection((host, port), timeout=4)
+        s = socket.create_connection((host, port), timeout=2)
         print(f"tcp {host}:{port} ok {s.getsockname()[0]}")
         s.close()
     except Exception as e:
         print(f"tcp {host}:{port} FAIL {e!r}")
+ns = None
 try:
-    infos = socket.getaddrinfo("example.com", 80, proto=socket.IPPROTO_TCP)
-    addrs = sorted({x[4][0] for x in infos})
-    print("dns example.com", addrs[:4])
-except Exception as e:
-    print("dns FAIL", repr(e))
+    for line in open("/etc/resolv.conf"):
+        f = line.split()
+        if len(f) >= 2 and f[0] == "nameserver":
+            try:
+                socket.inet_aton(f[1]); ns = f[1]; break
+            except OSError:
+                pass
+except Exception:
+    pass
+if ns:
+    try:
+        tid = 0x4859
+        q = struct.pack("!HHHHHH", tid, 0x0100, 1, 0, 0, 0)
+        for part in "example.com".split("."):
+            q += bytes([len(part)]) + part.encode()
+        q += b"\0" + struct.pack("!HH", 1, 1)
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(2)
+        s.sendto(q, (ns, 53))
+        d, _ = s.recvfrom(512)
+        rcode = d[3] & 0xF
+        an = struct.unpack("!H", d[6:8])[0]
+        print(f"dns example.com via {ns} rcode={rcode} answers={an}")
+        s.close()
+    except Exception as e:
+        print(f"dns via {ns} FAIL {e!r}")
+else:
+    print("dns FAIL no IPv4 nameserver in /etc/resolv.conf")
 PYNET
   } >> "$STAGE/logs/network.log" 2>&1
   _st=$(tail -n 12 "$STAGE/logs/network.log" | grep -cE ' ok |dns example.com' || true)
@@ -1241,12 +1265,14 @@ cmd_run() {
   mount_rootfs
   install_output_config
   apply_network
-  network_self_test
   start_network_dbus
   setup_chroot_udev
   start_camera_bridge
   start_denial
   cycle_display_power
+  # Diagnostic runs after the display is up so dead-network timeouts never
+  # delay Denial appearing; bounded timeouts keep the return chord responsive.
+  network_self_test
 
   _session_start=$(date +%s 2>/dev/null || echo 0)
   _health_fail=0

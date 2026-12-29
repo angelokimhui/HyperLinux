@@ -95,6 +95,22 @@ without a Linux-visible default route and DNS.
   `/dev/input/event*` directly and writes `logs/return.request` once Volume
   Up+Down are held for 1 s (`HYPERLINUX_CHORD_MS` overrides; `logs/chord.log` records key state changes). The monitor is armed before HyperOS stops, restarted up to 5 times if it exits, and the supervisor returns as soon as `logs/return.request` appears.
 
+## Stability watchdog (hang_detect)
+
+- Xiaomi's kernel `hangdetect` module watches a heartbeat from HyperOS
+  `system_server` on `/dev/Monitor_Hang` (`ioctl(fd, 0x8004700a, 120)` via
+  `libscout.so` `ScoutSystemMonitor.WDTMonitor`, every ~30 s). Stopping
+  `zygote`/`system_server` stops the heartbeat, and the kernel reboots the phone
+  about **120 s later** — this caused the 22:43/00:38 reboots (including the
+  one that hit during return to Android).
+- [`custom/hang-kick/`](../custom/hang-kick/) repeats the same ioctl every 20 s
+  from the supervisor, started before HyperOS stops and stopped after restore
+  (`logs/hangkick.log`, `logs/hangkick.pid`). It is purely userspace/volatile;
+  do **not** unload the kernel module (`rmmod` leaves its kthreads running and
+  destabilises the kernel).
+- A display health watchdog also returns to HyperOS if `denialctl status` stops
+  answering for ~15 s.
+
 ## Reference hardware notes
 
 - [xiaomi-dada](https://github.com/xiaomi-dada) — LineageOS 24 port for the

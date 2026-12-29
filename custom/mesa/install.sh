@@ -150,6 +150,7 @@ else
   ldconfig -r "$ROOT"
 fi
 
+sync
 echo "install.sh: payload packaged at $PAYLOAD"
 echo "install.sh: installed into $ROOT (Debian Mesa backed up in /root/mesa-debian-backup)"
 ls -l "$DEST/libEGL.so.1" "$DEST/libGLESv2.so.2" "$DEST/libgbm.so.1" \

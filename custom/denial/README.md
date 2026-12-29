@@ -16,6 +16,14 @@ binary cannot start on the Xiaomi 15 stock kernel without one small patch:
   when both plane `97` and plane `129` exist (a Xiaomi 15 / SM8750-specific
   workaround; other devices keep the kernel order).
 
+- **`patches/0002-libinput-path-fallback.patch`** — adds an opt-in
+  `DENIAL_LIBINPUT_PATH=1` path in `init_libinput` that constructs libinput
+  with `new_from_path` and registers `/dev/input/event*` directly, bypassing
+  udev. The chroot normally has no udevd; the supervisor first writes minimal
+  `/run/udev/data/c13:*` entries (making libinput's udev enumeration treat the
+  devices as initialized), and this env var is the fallback if udev discovery
+  still misses devices.
+
 No other Denial changes are needed. The Flutter shell bundle and
 `libflutter_engine.so` come from the signed `denial` /
 `denial-flutter-engine` packages; only `/usr/bin/deniald` is rebuilt. The

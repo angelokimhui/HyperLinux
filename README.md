@@ -46,6 +46,7 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 | [`custom/`](custom/) | Project-specific components: custom Mesa 26.3.3 patches/build/install (Turnip + zink via kgsl), patched Denial 0.7.12 compositor (msm_drm plane fix), and rootfs provisioning scripts |
 | [`dev/`](dev/) | Development helpers: chroot entry, Mesa build wrapper |
 | [`docs/backend-status.md`](docs/backend-status.md) | Pre-takeover backend bring-up results on the Xiaomi 15 |
+| [`docs/hardware-handover.md`](docs/hardware-handover.md) | Network, camera, display and input handover/restore status and validation notes |
 | [`app/`](app) | Standalone Android app project (no external UI libraries) |
 
 ## Roadmap
@@ -62,3 +63,4 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 
 - [Hyper-iOS](https://github.com/angelokimhui/Hyper-iOS) — predecessor; takeover, KMS relay, demura/HFC and RescueParty findings carry over.
 - [Denial WM](https://github.com/denialwm/denial) — GPL-3.0-or-later Wayland compositor used as the interface.
+- [xiaomi-dada](https://github.com/xiaomi-dada) — LineageOS 24 port for the Xiaomi 15 (`dada`, SM8750): device trees, kernel, display/HAL fixes and vendor blobs; hardware reference for panel density (480 dpi for 1200 px width), touch driver, demura service/properties and display bring-up.

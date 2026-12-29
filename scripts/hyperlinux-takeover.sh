@@ -28,6 +28,9 @@
 #   HYPERLINUX_MODE=test-only        Run deniald atomic TEST_ONLY (no scanout change)
 #   HYPERLINUX_SOFTWARE=1            Pass --software-rendering to denial-session
 #   HYPERLINUX_ALLOW_RAPID_SWITCH=1  Skip the 3 minute cooldown (development only)
+#   HYPERLINUX_SESSION_TIMEOUT=SEC   Auto-return after SEC seconds of session (0 = off)
+#   HYPERLINUX_CHORD_MS=MS           Volume Up+Down hold time (default 1500 ms)
+#   HYPERLINUX_CAMERA_BRIDGE=1       Start the Camera2 NDK bridge on logs/camera.sock
 set -u
 
 VERSION="0.1.0"
@@ -171,6 +174,9 @@ start_hyperos_ui() {
   done
   sleep 0.5
   reset_crashrecovery_window
+  if [ "$(tprop init.svc.vendor.camera-provider)" != running ]; then
+    setprop ctl.start vendor.camera-provider 2>/dev/null || true
+  fi
   setprop ctl.start zygote 2>/dev/null || true
   _i=0
   while [ "$_i" -lt 50 ]; do
@@ -186,6 +192,7 @@ start_hyperos_ui() {
     if pidof_ok system_server &&
        timeout 3 service check activity 2>/dev/null | grep -q 'found'; then
       log "HyperOS is back (system_server + activity ready after ${_i}s)"
+      log "services: cameraserver=$(tprop init.svc.cameraserver) camera-provider=$(tprop init.svc.vendor.camera-provider) netd=$(tprop init.svc.netd) wificond=$(tprop init.svc.wificond) wpa=$(tprop init.svc.wpa_supplicant)"
       return 0
     fi
   done
@@ -292,6 +299,10 @@ cmd_start() {
 
   HYPERLINUX_STAGE="$STAGE" HYPERLINUX_ALLOW_CUSTOM_STAGE="${HYPERLINUX_ALLOW_CUSTOM_STAGE:-0}" \
     HYPERLINUX_MODE="${HYPERLINUX_MODE:-denial}" HYPERLINUX_SOFTWARE="${HYPERLINUX_SOFTWARE:-0}" \
+    HYPERLINUX_SESSION_TIMEOUT="${HYPERLINUX_SESSION_TIMEOUT:-0}" \
+    HYPERLINUX_CHORD_MS="${HYPERLINUX_CHORD_MS:-1500}" \
+    DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
+    HYPERLINUX_CAMERA_BRIDGE="${HYPERLINUX_CAMERA_BRIDGE:-0}" \
     "$_setsid" sh "$SELF" run </dev/null >>"$LOG_FILE" 2>&1 &
   _i=0
   while [ "$_i" -lt 30 ] && [ ! -f "$SESSION_FILE" ]; do
@@ -332,12 +343,101 @@ umount_rootfs() {
   done
 }
 
+# Denial runs as root in the chroot, so denial-session treats the writable
+# /root/.config/denial/outputs.conf as direct user state (the /etc drop-in is
+# ignored in that case). Install the current stage config before each start
+# and also keep the system drop-in for non-root sessions.
+install_output_config() {
+  _src="$STAGE/custom/rootfs/90-hyperlinux.conf"
+  [ -f "$_src" ] || { log "udev: no custom outputs config at $_src"; return 0; }
+  mkdir -p "$R/root/.config/denial" "$R/etc/denial/outputs.conf.d"
+  cp "$_src" "$R/root/.config/denial/outputs.conf"
+  chmod 0644 "$R/root/.config/denial/outputs.conf"
+  cp "$_src" "$R/etc/denial/outputs.conf.d/90-hyperlinux.conf"
+  chmod 0644 "$R/etc/denial/outputs.conf.d/90-hyperlinux.conf"
+  log "outputs: installed HyperLinux Denial output config (scale/disabled Virtual connectors)"
+}
+
+# libinput uses a udev context; libudev only considers input devices
+# "initialized" when /run/udev/data has a database entry for them. The chroot
+# has no udevd, so create minimal database entries (volatile /run tmpfs) for
+# every /dev/input/eventN. Without them libinput skips the touchscreen and keys.
+setup_chroot_udev() {
+  mkdir -p "$R/run/udev/data"
+  _usec=$(date +%s 2>/dev/null || echo 0)
+  _usec="${_usec}000000"
+  _n=0
+  for _s in /sys/class/input/event*; do
+    [ -e "$_s" ] || continue
+    _dev=$(cat "$_s/dev" 2>/dev/null || true)
+    case "$_dev" in
+      *:*) ;;
+      *) continue ;;
+    esac
+    _maj=${_dev%%:*}
+    _min=${_dev##*:}
+    _db="$R/run/udev/data/c${_maj}:${_min}"
+    {
+      echo "E:ID_INPUT=1"
+      echo "E:ID_SEAT=seat0"
+      echo "G:seat"
+      echo "I:$_usec"
+      echo "V:1"
+    } > "$_db"
+    _n=$((_n + 1))
+  done
+  log "udev: initialized minimal /run/udev database for ${_n} input event devices"
+}
+
+log_network_state() {
+  _label="$1"
+  _log="$STAGE/logs/network.log"
+  mkdir -p "$STAGE/logs" 2>/dev/null || true
+  {
+    echo "=== $_label $(date 2>/dev/null || echo '--:--:--') ==="
+    ip -o addr 2>/dev/null | grep -E 'inet ' || true
+    ip route 2>/dev/null || true
+    echo "-- resolv.conf --"
+    cat "$R/etc/resolv.conf" 2>/dev/null || true
+    echo "-- services --"
+    echo "wlan0=$(cat /sys/class/net/wlan0/operstate 2>/dev/null || echo unknown) rmnet_data2=$(cat /sys/class/net/rmnet_data2/operstate 2>/dev/null || echo unknown) netd=$(tprop init.svc.netd) wificond=$(tprop init.svc.wificond) wpa=$(tprop init.svc.wpa_supplicant)"
+  } >> "$_log" 2>&1 || true
+  log "network: $_label logged to $_log"
+}
+
+# Capture the live Android DNS servers for the chroot and log network state.
+# The Linux session shares Android's network namespace and IP routes, but
+# netd's resolver is tied to the stopped framework; resolv.conf needs real
+# nameservers (local router DNS first, public fallback).
+prepare_network() {
+  _dns=$(dumpsys connectivity 2>/dev/null |
+    sed -n 's/.*DnsAddresses: \[\([^]]*\)\].*/\1/p' |
+    tr ' ,' '\n\n' | grep -E '^/[0-9A-Fa-f:.]+$' |
+    while IFS= read -r _a; do printf '%s\n' "${_a#/}"; done |
+    sort -u || true)
+  mkdir -p "$R/etc"
+  {
+    echo "# HyperLinux: DNS captured from Android connectivity before takeover"
+    _seen=" "
+    for _a in $_dns; do
+      case "$_seen" in *" $_a "*) continue ;; esac
+      _seen="$_seen$_a "
+      echo "nameserver $_a"
+    done
+    echo "nameserver 1.1.1.1"
+    echo "nameserver 8.8.8.8"
+  } > "$R/etc/resolv.conf"
+  chmod 0644 "$R/etc/resolv.conf"
+  log_network_state "session-start"
+}
+
 CHROOT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ---- Denial session ------------------------------------------------------
 
 SESSION_PID=""
 CHORD_PID=""
+CAMERA_PID=""
 UI_STOPPED=0
 RESTORING=0
 
@@ -345,6 +445,11 @@ stop_session() {
   if [ -n "${CHORD_PID:-}" ]; then
     kill -TERM -"$CHORD_PID" 2>/dev/null || kill -TERM "$CHORD_PID" 2>/dev/null || true
     CHORD_PID=""
+  fi
+  if [ -n "${CAMERA_PID:-}" ]; then
+    kill -TERM -"$CAMERA_PID" 2>/dev/null || kill -TERM "$CAMERA_PID" 2>/dev/null || true
+    wait "$CAMERA_PID" 2>/dev/null || true
+    CAMERA_PID=""
   fi
   if [ -n "${SESSION_PID:-}" ]; then
     kill -TERM -"$SESSION_PID" 2>/dev/null || kill -TERM "$SESSION_PID" 2>/dev/null || true
@@ -363,6 +468,20 @@ stop_session() {
   done
 }
 
+start_camera_bridge() {
+  [ "${HYPERLINUX_CAMERA_BRIDGE:-0}" = 1 ] || return 0
+  _cbin="$STAGE/custom/camera/bin/hyperlinux-camera"
+  if [ ! -x "$_cbin" ]; then
+    log "camera: bridge requested but $_cbin is missing"
+    return 0
+  fi
+  _clog="$STAGE/logs/camera.log"
+  rm -f "$STAGE/logs/camera.sock" 2>/dev/null || true
+  setsid "$_cbin" --bridge "$STAGE/logs/camera.sock" </dev/null >>"$_clog" 2>&1 &
+  CAMERA_PID=$!
+  log "camera: bridge started pid=$CAMERA_PID (socket $STAGE/logs/camera.sock)"
+}
+
 start_denial() {
   : > "$DENIAL_LOG" 2>/dev/null || true
   # HyperLinux custom Mesa (see custom/mesa): Turnip Vulkan is the only working
@@ -376,17 +495,19 @@ start_denial() {
       setsid chroot "$R" /usr/bin/env -i \
         PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
-        RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn}" \
-        /usr/bin/deniald --device /dev/dri/card0 --output-config /etc/denial/outputs.conf \
+        DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
+        RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
+        /usr/bin/deniald --device /dev/dri/card0 --output-config /root/.config/denial/outputs.conf \
         --software-rendering >>"$DENIAL_LOG" 2>&1 &
     else
       setsid chroot "$R" /usr/bin/env -i \
         PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
+        DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         MESA_LOADER_DRIVER_OVERRIDE=zink \
         VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
-        RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn}" \
-        /usr/bin/deniald --device /dev/dri/card0 --output-config /etc/denial/outputs.conf \
+        RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
+        /usr/bin/deniald --device /dev/dri/card0 --output-config /root/.config/denial/outputs.conf \
         >>"$DENIAL_LOG" 2>&1 &
     fi
     SESSION_PID=$!
@@ -403,9 +524,10 @@ start_denial() {
       PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
       XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
+      DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
       DENIAL_SHELL_PROFILE=mobile DENIAL_POLKIT_AGENT=0 \
-      RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn}" \
+      RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
       /usr/bin/denial-session $_args >>"$DENIAL_LOG" 2>&1 &
   else
     # shellcheck disable=SC2086
@@ -413,11 +535,12 @@ start_denial() {
       PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
       XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
+      DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       MESA_LOADER_DRIVER_OVERRIDE=zink \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
       DENIAL_SHELL_PROFILE=mobile DENIAL_POLKIT_AGENT=0 \
-      RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn}" \
+      RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
       /usr/bin/denial-session $_args >>"$DENIAL_LOG" 2>&1 &
   fi
   SESSION_PID=$!
@@ -425,13 +548,22 @@ start_denial() {
 
 start_return_chord() {
   [ -n "$(ls /dev/input/event* 2>/dev/null || true)" ] || return 0
-  # Entire monitor runs in its own session/process group so stop_session can
+  CHORD_LOG="$STAGE/logs/chord.log"
+  rm -f "$CHORD_LOG" 2>/dev/null || true
+  CHORD_BIN="$STAGE/custom/return-chord/bin/hyperlinux-return-chord"
+  if [ -x "$CHORD_BIN" ]; then
+    setsid "$CHORD_BIN" "$RETURN_FILE" "${HYPERLINUX_CHORD_MS:-1500}" </dev/null >>"$CHORD_LOG" 2>&1 &
+    CHORD_PID=$!
+    return 0
+  fi
+  log "warning: $CHORD_BIN missing; falling back to getevent chord monitor"
+  # Fallback monitor runs in its own session/process group so stop_session can
   # kill it with a negative PID without touching the supervisor's group.
   setsid sh -c '
     RF="$1"
     ( for d in /dev/input/event*; do
         [ -e "$d" ] || continue
-        /system/bin/getevent -l "$d" 2>/dev/null &
+        /system/bin/getevent -l "$d" 2>&1 &
       done
       wait ) | while IFS= read -r line; do
       case "$line" in
@@ -447,7 +579,7 @@ start_return_chord() {
         exit 0
       fi
     done
-  ' sh "$RETURN_FILE" </dev/null >/dev/null 2>&1 &
+  ' sh "$RETURN_FILE" </dev/null >>"$CHORD_LOG" 2>&1 &
   CHORD_PID=$!
 }
 
@@ -458,6 +590,7 @@ restore_hyperos() {
   umount_rootfs
   if [ "${UI_STOPPED:-0}" = 1 ]; then
     if start_hyperos_ui; then
+      log_network_state "after-restore"
       log "takeover session ended cleanly"
     else
       log "HyperOS did not return within 90s; rebooting to restore it"
@@ -486,6 +619,7 @@ cmd_run() {
   [ -L "$STAGE/logs" ] && { log "stage logs directory must not be a symlink"; return 1; }
   SESSION_PID=""
   CHORD_PID=""
+  CAMERA_PID=""
   UI_STOPPED=0
   RESTORING=0
   log "takeover supervisor $VERSION starting (pid $$, stage $STAGE, mode=${HYPERLINUX_MODE:-denial})"
@@ -511,6 +645,7 @@ cmd_run() {
   trap on_exit 0
   trap on_signal INT TERM HUP
 
+  log_network_state "before-takeover"
   pause_wpa_supplicant
 
   log "stopping HyperOS framework (zygote) and display (SurfaceFlinger, composer)"
@@ -549,9 +684,14 @@ cmd_run() {
   log "surfaceflinger=$(tprop init.svc.surfaceflinger) composer=$(tprop init.svc.vendor.qti.hardware.display.composer)"
 
   mount_rootfs
+  install_output_config
+  prepare_network
+  setup_chroot_udev
+  start_camera_bridge
   start_return_chord
   start_denial
 
+  _session_start=$(date +%s 2>/dev/null || echo 0)
   while :; do
     if [ -f "$RETURN_FILE" ]; then
       log "return requested"
@@ -562,6 +702,14 @@ cmd_run() {
       log "session exited with status $?"
       SESSION_PID=""
       break
+    fi
+    if [ "${HYPERLINUX_SESSION_TIMEOUT:-0}" -gt 0 ] 2>/dev/null; then
+      _now=$(date +%s 2>/dev/null || echo 0)
+      if [ "$_now" -gt 0 ] && [ "$_session_start" -gt 0 ] &&
+         [ $((_now - _session_start)) -ge "${HYPERLINUX_SESSION_TIMEOUT}" ]; then
+        log "session timeout (${HYPERLINUX_SESSION_TIMEOUT}s) reached; returning to HyperOS"
+        break
+      fi
     fi
     sleep 0.3
   done
@@ -582,6 +730,7 @@ recover_hyperos_ui() {
   done
   umount_rootfs
   if start_hyperos_ui; then
+    log_network_state "after-recover"
     _now=$(date +%s 2>/dev/null || echo 0)
     printf '%s\n' "$_now" > "$COOLDOWN_FILE" 2>/dev/null || true
     say "takeover=returned (HyperOS restored)"
@@ -640,6 +789,7 @@ cmd_status() {
       *) say "cooldown_remaining=$(( _now - _last < 180 ? 180 - (_now - _last) : 0 ))s" ;;
     esac
   fi
+  [ -f "$STAGE/logs/chord.log" ] && { say "--- chord.log ---"; tail -n 8 "$STAGE/logs/chord.log" 2>/dev/null; }
   [ -f "$DENIAL_LOG" ] && { say "--- denial.log (tail) ---"; tail -n 15 "$DENIAL_LOG" 2>/dev/null; }
 }
 

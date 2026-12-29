@@ -1,0 +1,45 @@
+name: custom-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'custom/denial/**'
+      - 'custom/return-chord/**'
+      - 'custom/camera/**'
+      - '.github/workflows/custom-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  deniald-aarch64:
+    name: Patched deniald (aarch64, Debian trixie)
+    # Public-repo native ARM64 runner; avoids QEMU emulation and keeps all
+    # compilation off the phone. Falls back to manual dispatch if unavailable.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build deniald in Debian 13 arm64 container
+        run: |
+          set -eu
+          mkdir -p out
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e DENIAL_HOST_DIR=/work/out \
+            -e DENIAL_VERSION=0.7.12 \
+            -e DENIAL_SKIP_DEPS=0 \
+            debian:trixie \
+            bash -c 'sh custom/denial/build.sh'
+          test -x out/denial-install/usr/bin/deniald
+          sha256sum out/denial-install/usr/bin/deniald
+
+      - name: Upload patched deniald artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deniald-hyperlinux-aarch64
+          path: out/denial-install/usr/bin/deniald
+          if-no-files-found: error

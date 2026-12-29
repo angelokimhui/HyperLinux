@@ -24,7 +24,8 @@ if [ -f "$DEST" ] && [ ! -e "$BACKUP/deniald" ]; then
 fi
 install -m 0755 "$SRC" "$DEST"
 
-echo "install.sh: installed $DEST (Denial $VERSION + HyperLinux plane patch)"
+sync
+echo "install.sh: installed $DEST (Denial $VERSION + HyperLinux patches)"
 if [ -x "$BACKUP/deniald" ]; then
   echo "install.sh: original binary kept at $BACKUP/deniald"
 fi

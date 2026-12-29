@@ -1,0 +1,52 @@
+diff --git a/compositor/src/bin/deniald/wayland_frontend/input.rs b/compositor/src/bin/deniald/wayland_frontend/input.rs
+index 1ac2421..33b9362 100644
+--- a/compositor/src/bin/deniald/wayland_frontend/input.rs
++++ b/compositor/src/bin/deniald/wayland_frontend/input.rs
+@@ -1965,11 +1965,42 @@ pub(in super::super) fn init_libinput(
+     session: LibSeatSession,
+     seat_name: &str,
+ ) -> Result<Libinput, Box<dyn Error>> {
+-    let mut context =
+-        Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.into());
+-    context
+-        .udev_assign_seat(seat_name)
+-        .map_err(|()| "libinput could not assign the active seat")?;
++    // HyperLinux: in a chroot without udevd, libudev has no device database
++    // entries and libinput skips every input device. DENIAL_LIBINPUT_PATH=1
++    // selects libinput's path backend and adds /dev/input/event* directly.
++    let use_path = std::env::var_os("DENIAL_LIBINPUT_PATH").is_some_and(|value| value == "1");
++    let mut context: Libinput = if use_path {
++        let interface = LibinputSessionInterface::<LibSeatSession>::from(session);
++        let mut context = Libinput::new_from_path::<LibinputSessionInterface<LibSeatSession>>(interface);
++        let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir("/dev/input")
++            .map(|entries| {
++                entries
++                    .flatten()
++                    .map(|entry| entry.path())
++                    .filter(|path| {
++                        path.file_name()
++                            .and_then(OsStr::to_str)
++                            .is_some_and(|name| name.starts_with("event"))
++                    })
++                    .collect()
++            })
++            .unwrap_or_default();
++        paths.sort();
++        for path in &paths {
++            if let Some(path_str) = path.to_str() {
++                let added = context.path_add_device(path_str).is_some();
++                info!(path = path_str, added, "libinput path device");
++            }
++        }
++        context
++    } else {
++        let mut context =
++            Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.into());
++        context
++            .udev_assign_seat(seat_name)
++            .map_err(|()| "libinput could not assign the active seat")?;
++        context
++    };
+     // Libinput's context survives a libseat pause, but its device descriptors
+     // do not. Keep one reference beside the event source so the session
+     // lifecycle can suspend the old descriptors and reopen them on activation.

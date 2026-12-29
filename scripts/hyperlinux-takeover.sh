@@ -41,6 +41,7 @@
 #   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
 #   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
 #   HYPERLINUX_HANKKICK=0           Disable kernel hang_detect heartbeat helper during session (default 1)
+#   HYPERLINUX_NETDBUS=0            Disable chroot system D-Bus Wi-Fi/SIM status bridge for Denial (default 1)
 set -u
 
 VERSION="0.1.0"
@@ -218,6 +219,8 @@ DENIAL_LOG="$STAGE/logs/denial.log"
 NETWORK_BIN="$STAGE/custom/network/bin/hyperlinux-network"
 HANGKICK_BIN="$STAGE/custom/hang-kick/bin/hyperlinux-hang-kick"
 HANGKICK_PID=""
+DBUS_PID=""
+NETDBUS_PID=""
 SYNC_PID=""
 
 start_log_sync() {
@@ -260,6 +263,52 @@ stop_hangkick() {
     HANGKICK_PID=""
   fi
   rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
+}
+
+start_network_dbus() {
+  [ "${HYPERLINUX_NETDBUS:-1}" = 1 ] || return 0
+  [ -x "$R/usr/bin/dbus-daemon" ] || { log "network-dbus: dbus-daemon missing"; return 0; }
+  [ -f "$STAGE/custom/rootfs/hyperlinux-network-dbus.py" ] || { log "network-dbus: service script missing"; return 0; }
+  mkdir -p "$R/run/dbus" "$R/usr/local/lib/hyperlinux" "$R/etc/hyperlinux"
+  cp "$STAGE/custom/rootfs/hyperlinux-network-dbus.py" "$R/usr/local/lib/hyperlinux/network-dbus.py" 2>/dev/null || return 0
+  chmod 0755 "$R/usr/local/lib/hyperlinux/network-dbus.py"
+  cp "$STAGE/custom/rootfs/dbus-system.conf" "$R/etc/hyperlinux/dbus-system.conf" 2>/dev/null || return 0
+  chmod 0644 "$R/etc/hyperlinux/dbus-system.conf"
+  rm -f "$R/run/dbus/system_bus_socket" "$R/run/dbus/pid" 2>/dev/null || true
+  chroot "$R" /usr/bin/dbus-daemon --config-file=/etc/hyperlinux/dbus-system.conf --nofork --nopidfile \
+    >"$STAGE/logs/dbus.log" 2>&1 &
+  DBUS_PID=$!
+  _i=0
+  while [ "$_i" -lt 25 ] && [ ! -S "$R/run/dbus/system_bus_socket" ]; do
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  if [ ! -S "$R/run/dbus/system_bus_socket" ]; then
+    log "network-dbus: system bus socket did not appear (see logs/dbus.log)"
+    return 0
+  fi
+  chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 \
+    DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket \
+    /usr/bin/python3 /usr/local/lib/hyperlinux/network-dbus.py \
+    >"$STAGE/logs/network-dbus.log" 2>&1 &
+  NETDBUS_PID=$!
+  printf '%s\n' "$DBUS_PID" > "$STAGE/logs/dbus.pid" 2>/dev/null || true
+  printf '%s\n' "$NETDBUS_PID" > "$STAGE/logs/netdbus.pid" 2>/dev/null || true
+  log "network-dbus: started system bus pid=$DBUS_PID and status bridge pid=$NETDBUS_PID"
+}
+
+stop_network_dbus() {
+  if [ -n "${NETDBUS_PID:-}" ]; then
+    kill -TERM "$NETDBUS_PID" 2>/dev/null || true
+    wait "$NETDBUS_PID" 2>/dev/null || true
+    NETDBUS_PID=""
+  fi
+  if [ -n "${DBUS_PID:-}" ]; then
+    kill -TERM "$DBUS_PID" 2>/dev/null || true
+    wait "$DBUS_PID" 2>/dev/null || true
+    DBUS_PID=""
+  fi
+  rm -f "$STAGE/logs/dbus.pid" "$STAGE/logs/netdbus.pid" 2>/dev/null || true
 }
 COOLDOWN_FILE="$STAGE/markers/last-return"
 
@@ -340,6 +389,13 @@ cmd_start() {
     case "$_hk" in ''|*[!0-9]*) ;; *) kill "$_hk" 2>/dev/null || true ;; esac
     rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
   fi
+  for _pf in "$STAGE/logs/netdbus.pid" "$STAGE/logs/dbus.pid"; do
+    if [ -f "$_pf" ]; then
+      _np=$(tr -d ' \t\r\n' < "$_pf" 2>/dev/null || true)
+      case "$_np" in ''|*[!0-9]*) ;; *) kill "$_np" 2>/dev/null || true ;; esac
+      rm -f "$_pf" 2>/dev/null || true
+    fi
+  done
 
   _cooldown_s=180
   if [ "${HYPERLINUX_ALLOW_RAPID_SWITCH:-0}" != "1" ] && [ -r "$COOLDOWN_FILE" ]; then
@@ -372,6 +428,7 @@ cmd_start() {
     HYPERLINUX_DPMS_CYCLE="${HYPERLINUX_DPMS_CYCLE:-0}" \
     HYPERLINUX_NETWORK="${HYPERLINUX_NETWORK:-1}" \
     HYPERLINUX_HANKKICK="${HYPERLINUX_HANKKICK:-1}" \
+    HYPERLINUX_NETDBUS="${HYPERLINUX_NETDBUS:-1}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -698,6 +755,7 @@ stop_session() {
     case "$_p" in ''|*[!0-9]*) continue ;; esac
     kill -KILL "$_p" 2>/dev/null || true
   done
+  stop_network_dbus
 }
 
 start_camera_bridge() {
@@ -957,6 +1015,8 @@ cmd_run() {
   CHORD_RESTARTS=0
   CAMERA_PID=""
   HANGKICK_PID=""
+  DBUS_PID=""
+  NETDBUS_PID=""
   DEMURA_PLANES=""
   DEMURA_ACTIVE=0
   DEMURA_RETRY=0
@@ -1033,6 +1093,7 @@ cmd_run() {
   mount_rootfs
   install_output_config
   apply_network
+  start_network_dbus
   setup_chroot_udev
   start_camera_bridge
   start_denial
@@ -1119,6 +1180,13 @@ recover_hyperos_ui() {
     case "$_hk" in ''|*[!0-9]*) ;; *) kill "$_hk" 2>/dev/null || true ;; esac
     rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
   fi
+  for _pf in "$STAGE/logs/netdbus.pid" "$STAGE/logs/dbus.pid"; do
+    if [ -f "$_pf" ]; then
+      _np=$(tr -d ' \t\r\n' < "$_pf" 2>/dev/null || true)
+      case "$_np" in ''|*[!0-9]*) ;; *) kill "$_np" 2>/dev/null || true ;; esac
+      rm -f "$_pf" 2>/dev/null || true
+    fi
+  done
   echo hyperlinux-takeover > /sys/power/wake_unlock 2>/dev/null || true
   rm -f "$RETURN_FILE" "$OK_FILE" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true
   for _p in $(pidof deniald 2>/dev/null) $(pidof denial-session 2>/dev/null) $(pidof Xwayland 2>/dev/null); do

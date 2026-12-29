@@ -377,10 +377,31 @@ setup_chroot_udev() {
     _maj=${_dev%%:*}
     _min=${_dev##*:}
     _db="$R/run/udev/data/c${_maj}:${_min}"
+    _name=$(cat "$_s/device/name" 2>/dev/null || true)
+    _key=$(cat "$_s/device/capabilities/key" 2>/dev/null || true)
+    _rel=$(cat "$_s/device/capabilities/rel" 2>/dev/null || true)
+    _sw=$(cat "$_s/device/capabilities/sw" 2>/dev/null || true)
     {
       echo "E:ID_INPUT=1"
       echo "E:ID_SEAT=seat0"
       echo "G:seat"
+      # libinput also needs the input subtype tag; ID_INPUT alone is not enough.
+      case "$_name" in
+        *[Tt]ouch*|*Touchscreen*)
+          echo "E:ID_INPUT_TOUCHSCREEN=1"
+          ;;
+        *)
+          case "$_key" in
+            *[1-9a-fA-F]*) echo "E:ID_INPUT_KEY=1" ;;
+          esac
+          ;;
+      esac
+      case "$_rel" in
+        *[1-9a-fA-F]*) echo "E:ID_INPUT_MOUSE=1" ;;
+      esac
+      case "$_sw" in
+        *[1-9a-fA-F]*) echo "E:ID_INPUT_SWITCH=1" ;;
+      esac
       echo "I:$_usec"
       echo "V:1"
     } > "$_db"

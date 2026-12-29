@@ -26,9 +26,9 @@ if [ -f "$SCRIPT_DIR/upstream.env" ]; then
   _env_sha="${DENIAL_SHA256:-}"
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/upstream.env"
-  [ -n "$_env_version" ] && DENIAL_VERSION="$_env_version"
-  [ -n "$_env_url" ] && DENIAL_TARBALL_URL="$_env_url"
-  [ -n "$_env_sha" ] && DENIAL_SHA256="$_env_sha"
+  if [ -n "$_env_version" ]; then DENIAL_VERSION="$_env_version"; fi
+  if [ -n "$_env_url" ]; then DENIAL_TARBALL_URL="$_env_url"; fi
+  if [ -n "$_env_sha" ]; then DENIAL_SHA256="$_env_sha"; fi
 fi
 VERSION="${DENIAL_VERSION:-0.7.12}"
 TARBALL_URL="${DENIAL_TARBALL_URL:-https://github.com/denialwm/denial/archive/refs/tags/v$VERSION.tar.gz}"

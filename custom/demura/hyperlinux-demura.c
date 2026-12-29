@@ -53,6 +53,7 @@
 
 #define DRM_IOCTL_SET_CLIENT_CAP HIO_IOW(0x0d, struct drm_set_client_cap)
 #define DRM_IOCTL_SET_MASTER HIO_IO(0x1e)
+#define DRM_IOCTL_DROP_MASTER HIO_IO(0x1f)
 #define DRM_IOCTL_PRIME_HANDLE_TO_FD HIO_IOWR(0x2d, struct drm_prime_handle)
 #define DRM_IOCTL_MODE_GETFB2 HIO_IOWR(0xCE, struct drm_mode_fb_cmd2)
 #define DRM_IOCTL_MODE_GETRESOURCES HIO_IOWR(0xA0, struct drm_mode_card_res)
@@ -3007,6 +3008,64 @@ static int demura_build_attach(Kms* k, int with_primary, AtomicArrays* a) {
   return 1;
 }
 
+static volatile sig_atomic_t demura_hold_stop = 0;
+static void demura_hold_signal(int sig) {
+  (void)sig;
+  demura_hold_stop = 1;
+}
+
+// Child process kept alive for the session: the DRM framebuffer and open file
+// description live only while this fd is open (closing the parent's copy is
+// not enough). On SIGTERM after Denial stops, detach the HFC planes and let
+// the fd close release the framebuffers.
+static void demura_hold_child(Kms* k, const char* env_path) {
+  if (setsid() < 0) { /* already a group leader is fine */ }
+  signal(SIGTERM, demura_hold_signal);
+  signal(SIGINT, demura_hold_signal);
+  signal(SIGHUP, demura_hold_signal);
+  while (!demura_hold_stop) pause();
+  fprintf(stderr, "demura-hold: stop requested; detaching HFC planes before exit\n");
+  AtomicArrays a;
+  aa_reset(&a);
+  for (int i = 0; i < g_hfc.nplanes; i++) {
+    uint32_t plane_id = g_hfc.planes[i].plane_id;
+    DProp props[64];
+    int np = get_obj_props(k->fd, plane_id, DRM_MODE_OBJECT_PLANE, props, 64);
+    if (np <= 0) continue;
+    DProp* fb = prop_find(props, np, "FB_ID");
+    DProp* crtc = prop_find(props, np, "CRTC_ID");
+    if (!fb || !crtc) continue;
+    uint32_t pp[2] = { fb->id, crtc->id };
+    uint64_t vv[2] = { 0, 0 };
+    aa_obj(&a, plane_id, 2, pp, vv);
+  }
+  if (a.no > 0) {
+    xioctl(k->fd, DRM_IOCTL_SET_MASTER, 0);
+    if (xioctl(k->fd, DRM_IOCTL_MODE_ATOMIC, &(struct drm_mode_atomic){
+          .flags = DRM_MODE_ATOMIC_ALLOW_MODESET,
+          .count_objs = (uint32_t)a.no,
+          .objs_ptr = (uintptr_t)a.objs,
+          .count_props_ptr = (uintptr_t)a.counts,
+          .props_ptr = (uintptr_t)a.props,
+          .prop_values_ptr = (uintptr_t)a.vals }) < 0) {
+      fprintf(stderr, "demura-hold: plane detach failed: %s\n", strerror(errno));
+    } else {
+      fprintf(stderr, "demura-hold: detached %d HFC planes\n", g_hfc.nplanes);
+    }
+  }
+  if (k->hfc_fb.fb_id) {
+    uint32_t fb_id = k->hfc_fb.fb_id;
+    xioctl(k->fd, DRM_IOCTL_MODE_RMFB, &fb_id);
+  }
+  if (k->fb[0].fb_id) {
+    uint32_t fb_id = k->fb[0].fb_id;
+    xioctl(k->fd, DRM_IOCTL_MODE_RMFB, &fb_id);
+  }
+  close(k->fd);
+  (void)env_path;
+  _exit(0);
+}
+
 // Pre-attach panel calibration (demura CRTC properties) and the demura HFC
 // skip-blending planes before Denial takes DRM master. Denial later hides these
 // plane IDs (HYPERLINUX_DEMURA_PLANES) and keeps its primary-plane commits
@@ -3096,11 +3155,24 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
     kms_close(&k);
     return 1;
   }
+  // Drop DRM master while keeping the fd open in a session child so the HFC
+  // framebuffers (owned by this DRM file) survive until the session ends.
+  xioctl(k.fd, DRM_IOCTL_DROP_MASTER, 0);
+  pid_t holder = fork();
+  if (holder < 0) {
+    fprintf(stderr, "demura: fork holder failed: %s\n", strerror(errno));
+    kms_close(&k);
+    return 1;
+  }
+  if (holder == 0) {
+    demura_hold_child(&k, env_path);
+  }
   if (env_path && env_path[0] && g_hfc.loaded) {
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.tmp.%ld", env_path, (long)getpid());
     FILE* f = fopen(tmp, "w");
     if (f) {
+      fprintf(f, "HYPERLINUX_DEMURA_PID=%ld\n", (long)holder);
       fprintf(f, "HYPERLINUX_DEMURA_PLANES=");
       for (int i = 0; i < g_hfc.nplanes; i++) {
         fprintf(f, "%s%u", i ? "," : "", g_hfc.planes[i].plane_id);
@@ -3111,8 +3183,9 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
       rename(tmp, env_path);
     }
   }
-  // Deliberately do not call kms_close(): keep the HFC framebuffer/skip planes
-  // attached; the process exit closes the fd and drops DRM master.
+  fprintf(stderr, "demura: holder pid=%ld keeps HFC fb=%u alive for this session\n",
+          (long)holder, k.hfc_fb.fb_id);
+  // Parent exits; the child holds the open DRM file and framebuffers.
   return 0;
 }
 

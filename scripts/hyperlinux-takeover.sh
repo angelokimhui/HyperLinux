@@ -464,15 +464,34 @@ cleanup_demura() {
     DEMURA_PLANES=""
     return 0
   fi
-  if [ ! -x "$_dbin" ]; then
+  _dpid=$(grep -m1 '^HYPERLINUX_DEMURA_PID=' "$STAGE/logs/demura.env" 2>/dev/null | cut -d= -f2)
+  case "$_dpid" in
+    ''|*[!0-9]*) _dpid="" ;;
+  esac
+  if [ -n "$_dpid" ] && kill -0 "$_dpid" 2>/dev/null &&
+     tr '\0' ' ' < "/proc/$_dpid/cmdline" 2>/dev/null | grep -q 'hyperlinux-demura'; then
+    kill -TERM "$_dpid" 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 30 ] && kill -0 "$_dpid" 2>/dev/null; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    if kill -0 "$_dpid" 2>/dev/null; then
+      kill -KILL "$_dpid" 2>/dev/null || true
+      log "demura: holder $_dpid did not exit cleanly; killed"
+    else
+      log "demura: holder $_dpid detached HFC skip planes/framebuffers before HyperOS restart"
+    fi
     rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
     DEMURA_PLANES=""
     return 0
   fi
-  if "$_dbin" --cleanup "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1; then
-    log "demura: detached HFC skip planes/framebuffer before HyperOS restart"
-  else
-    log "demura: cleanup failed; HyperOS display restart will reset planes (see logs/demura.log)"
+  if [ -x "$_dbin" ]; then
+    if "$_dbin" --cleanup "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1; then
+      log "demura: detached HFC skip planes/framebuffer before HyperOS restart"
+    else
+      log "demura: cleanup failed; HyperOS display restart will reset planes (see logs/demura.log)"
+    fi
   fi
   rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
   DEMURA_PLANES=""

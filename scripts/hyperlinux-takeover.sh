@@ -720,6 +720,36 @@ cleanup_network() {
   fi
 }
 
+network_self_test() {
+  [ "${HYPERLINUX_NETWORK:-1}" = 1 ] || return 0
+  {
+    echo "=== self-test $(date 2>/dev/null || echo '--:--:--') ==="
+    chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/ip route get 1.1.1.1 2>&1 || true
+    chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/python3 - <<'PYNET' 2>&1 || true
+import socket
+for host, port in (("1.1.1.1", 80), ("8.8.8.8", 53)):
+    try:
+        s = socket.create_connection((host, port), timeout=4)
+        print(f"tcp {host}:{port} ok {s.getsockname()[0]}")
+        s.close()
+    except Exception as e:
+        print(f"tcp {host}:{port} FAIL {e!r}")
+try:
+    infos = socket.getaddrinfo("example.com", 80, proto=socket.IPPROTO_TCP)
+    addrs = sorted({x[4][0] for x in infos})
+    print("dns example.com", addrs[:4])
+except Exception as e:
+    print("dns FAIL", repr(e))
+PYNET
+  } >> "$STAGE/logs/network.log" 2>&1
+  _st=$(tail -n 12 "$STAGE/logs/network.log" | grep -cE ' ok |dns example.com' || true)
+  if [ "$_st" -gt 0 ]; then
+    log "network: self-test connected (see logs/network.log)"
+  else
+    log "network: self-test failed (see logs/network.log)"
+  fi
+}
+
 CHROOT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ---- Denial session ------------------------------------------------------
@@ -822,17 +852,34 @@ cycle_display_power() {
     log "display: wlopm power-off failed; skipping DPMS cycle"
     return 0
   fi
-  sleep 1
+  # Wait briefly for Denial to apply power-off, then send power-on at once and
+  # poll for the fresh wake frame instead of sleeping fixed seconds. The old
+  # 1s sleeps made the blackout feel ~5s and falsely declared attempt 1 failed
+  # before the wake frame had been submitted.
+  _i=0
+  while [ "$_i" -lt 12 ]; do
+    sleep 0.1
+    _out=$(_c_run /usr/bin/denialctl --json outputs || true)
+    if ! printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
+      break
+    fi
+    _i=$((_i + 1))
+  done
   _ok=0
   _try=1
   while [ "$_try" -le 4 ]; do
     _c_run /usr/bin/wlopm --on DSI-1 || true
-    sleep 1
-    _out=$(_c_run /usr/bin/denialctl --json outputs || true)
-    if printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
-      _ok=1
-      break
-    fi
+    _i=0
+    while [ "$_i" -lt 12 ]; do
+      sleep 0.1
+      _out=$(_c_run /usr/bin/denialctl --json outputs || true)
+      if printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
+        _ok=1
+        break
+      fi
+      _i=$((_i + 1))
+    done
+    [ "$_ok" = 1 ] && break
     log "display: DSI-1 still powered off after wlopm --on (attempt $_try/4)"
     _try=$((_try + 1))
   done
@@ -1093,6 +1140,7 @@ cmd_run() {
   mount_rootfs
   install_output_config
   apply_network
+  network_self_test
   start_network_dbus
   setup_chroot_udev
   start_camera_bridge

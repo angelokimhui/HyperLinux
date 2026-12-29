@@ -1005,12 +1005,16 @@ static int prepare(const char *stage, const char *rootfs) {
   }
   memcpy(plans, selected, sizeof(struct IfacePlan) * (size_t)nsel);
   nplans = nsel;
+  primary[0] = 0;
   for (int i = 0; i < nplans; i++) {
+    if ((!strcmp(plans[i].transport, "wifi") || !strcmp(plans[i].transport, "ethernet")) && !primary[0])
+      snprintf(primary, sizeof primary, "%s", plans[i].iface);
     if (!strcmp(plans[i].transport, "cellular")) {
       mobile_data = 1;
       if (!cell_iface[0]) snprintf(cell_iface, sizeof cell_iface, "%s", plans[i].iface);
     }
   }
+  if (!primary[0] && nplans > 0) snprintf(primary, sizeof primary, "%s", plans[0].iface);
 
   char dnslist[8][64];
   int ndns = 0;
@@ -1112,49 +1116,129 @@ static int valid_token(const char *s, const char *extra) {
   return 1;
 }
 
+static uint32_t ipv4_host(const char *s) {
+  struct in_addr a;
+  return inet_pton(AF_INET, s, &a) == 1 ? ntohl(a.s_addr) : 0;
+}
+
+static int add_connected_route(const char *iface, const char *cidr, char *log, size_t logcap, size_t *lused) {
+  char ip[64] = "", pfx[16] = "24";
+  const char *slash = strchr(cidr, '/');
+  if (slash) {
+    size_t n = (size_t)(slash - cidr);
+    if (n >= sizeof ip) n = sizeof ip - 1;
+    memcpy(ip, cidr, n); ip[n] = 0;
+    snprintf(pfx, sizeof pfx, "%s", slash + 1);
+  } else {
+    snprintf(ip, sizeof ip, "%s", cidr);
+  }
+  int prefix = atoi(pfx);
+  if (prefix < 0 || prefix > 32) prefix = 24;
+  uint32_t host = ipv4_host(ip);
+  if (!host || !valid_token(iface, NULL)) return -1;
+  uint32_t mask = prefix == 0 ? 0 : (0xffffffffu << (32 - prefix));
+  uint32_t net = host & mask;
+  char netstr[32];
+  snprintf(netstr, sizeof netstr, "%u.%u.%u.%u/%d",
+           (net >> 24) & 0xff, (net >> 16) & 0xff, (net >> 8) & 0xff, net & 0xff, prefix);
+  char cmd[512];
+  snprintf(cmd, sizeof cmd,
+           "/system/bin/ip route replace %s dev %s table %d proto static scope link 2>&1",
+           netstr, iface, ROUTE_TABLE);
+  int rc = system(cmd);
+  int n = snprintf(log + *lused, logcap - *lused, "apply link route %s dev %s rc=%d\n", netstr, iface, rc);
+  if (n > 0 && *lused + (size_t)n < logcap) *lused += (size_t)n;
+  return rc;
+}
+
 static int apply(const char *stage, const char *rootfs) {
   char netdir[600], path[700];
   snprintf(netdir, sizeof netdir, "%s/network", stage);
   snprintf(path, sizeof path, "%s/plan", netdir);
+
+  /* The pre-stop plan names the preferred interfaces; gateways/addresses may
+   * change in the 1-2s while HyperOS stops, so resolve live routes now and
+   * use the plan only as a preference. */
+  char pref_wifi[IFNAMSIZ] = "", pref_cell[IFNAMSIZ] = "";
+  int metric_wifi = 100, metric_cell = 200;
   FILE *pf = fopen(path, "r");
-  int routes = 0;
-  char log[2048] = "";
-  size_t lused = 0;
-  system("/system/bin/ip rule del pref 520 uidrange 0-0 table 51820 2>/dev/null");
-  system("/system/bin/ip rule del pref 520 table 51820 2>/dev/null");
-  system("/system/bin/ip route flush table 51820 2>/dev/null");
   if (pf) {
     char line[512];
     while (fgets(line, sizeof line, pf)) {
       char *nl = strchr(line, '\n'); if (nl) *nl = 0;
-      char *iface = strtok(line, "|");
-      char *gw = strtok(NULL, "|");
-      char *metric = strtok(NULL, "|");
-      char *transport = strtok(NULL, "|");
-      char *addr = strtok(NULL, "|");
-      if (!iface || !gw || !metric || !transport) continue;
-      if (!valid_token(iface, NULL) || !valid_token(gw, NULL) || !valid_token(metric, NULL)) continue;
-      char syspath[128];
-      snprintf(syspath, sizeof syspath, "/sys/class/net/%s", iface);
-      if (access(syspath, F_OK) != 0) continue;
-      char cmd[512];
-      snprintf(cmd, sizeof cmd,
-               "/system/bin/ip route replace default via %s dev %s table %d metric %s 2>/dev/null",
-               gw, iface, ROUTE_TABLE, metric);
-      if (system(cmd) == 0) routes++;
-      int n = snprintf(log + lused, sizeof log - lused, "apply route %s via %s metric %s (%s) %s\n",
-                       iface, gw, metric, transport, addr ? addr : "");
-      if (n > 0 && lused + (size_t)n < sizeof log) lused += (size_t)n;
+      char *save = NULL;
+      char *iface = strtok_r(line, "|", &save);
+      char *gw = strtok_r(NULL, "|", &save);
+      char *metric = strtok_r(NULL, "|", &save);
+      char *transport = strtok_r(NULL, "|", &save);
+      (void)gw;
+      if (!iface || !metric || !transport) continue;
+      if (!strcmp(transport, "wifi") && !pref_wifi[0]) {
+        snprintf(pref_wifi, sizeof pref_wifi, "%s", iface);
+        metric_wifi = atoi(metric);
+      } else if (!strcmp(transport, "cellular") && !pref_cell[0]) {
+        snprintf(pref_cell, sizeof pref_cell, "%s", iface);
+        metric_cell = atoi(metric);
+      }
     }
     fclose(pf);
   }
+
+  struct IfacePlan live[16];
+  int nlive = collect_routes(live, 16);
+  struct IfacePlan chosen[4];
+  int nchosen = 0;
+  int have_wifi = 0, have_cell = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < nlive; i++) {
+      struct IfacePlan *r = &live[i];
+      int is_wifi = !strcmp(r->transport, "wifi") || !strcmp(r->transport, "ethernet");
+      int is_cell = !strcmp(r->transport, "cellular");
+      if (!is_wifi && !is_cell) continue;
+      if (pass == 0) {
+        if (is_wifi && (!pref_wifi[0] || strcmp(r->iface, pref_wifi) != 0)) continue;
+        if (is_cell && (!pref_cell[0] || strcmp(r->iface, pref_cell) != 0)) continue;
+      } else {
+        if (is_wifi && have_wifi) continue;
+        if (is_cell && (have_cell || !strcmp(r->iface, "rmnet_data0"))) continue;
+      }
+      if (is_wifi && have_wifi) continue;
+      if (is_cell && have_cell) continue;
+      if (nchosen >= 3) break;
+      chosen[nchosen++] = *r;
+      if (is_wifi) { have_wifi = 1; r->metric = metric_wifi > 0 ? metric_wifi : 100; }
+      else { have_cell = 1; r->metric = metric_cell > 0 ? metric_cell : 200; }
+    }
+  }
+
+  char log[4096] = "";
+  size_t lused = 0;
+  system("/system/bin/ip rule del pref 520 uidrange 0-0 table 51820 2>/dev/null");
+  system("/system/bin/ip rule del pref 520 table 51820 2>/dev/null");
+  system("/system/bin/ip route flush table 51820 2>/dev/null");
+  int routes = 0;
+  for (int i = 0; i < nchosen; i++) {
+    struct IfacePlan *r = &chosen[i];
+    if (!valid_token(r->iface, NULL) || !valid_token(r->gw, NULL)) continue;
+    char syspath[128];
+    snprintf(syspath, sizeof syspath, "/sys/class/net/%s", r->iface);
+    if (access(syspath, F_OK) != 0) continue;
+    add_connected_route(r->iface, r->addr, log, sizeof log, &lused);
+    char cmd[512];
+    snprintf(cmd, sizeof cmd,
+             "/system/bin/ip route replace default via %s dev %s table %d metric %d 2>&1",
+             r->gw, r->iface, ROUTE_TABLE, r->metric);
+    int rc = system(cmd);
+    int n = snprintf(log + lused, sizeof log - lused,
+                     "apply route %s via %s metric %d (%s) %s rc=%d\n",
+                     r->iface, r->gw, r->metric, r->transport, r->addr, rc);
+    if (n > 0 && lused + (size_t)n < sizeof log) lused += (size_t)n;
+    if (rc == 0) routes++;
+  }
+
   if (routes > 0) {
     char cmd[256];
     int rc;
-    /* Prefer a uid-0-only rule so Android daemons (netd, cnss, wificond) in
-     * the stopped framework's namespace keep their own policy routing; the
-     * chroot and Denial apps run as root. Fall back to an all-uid rule if the
-     * kernel/ip tool rejects uidrange. */
     snprintf(cmd, sizeof cmd, "/system/bin/ip rule add pref %d uidrange 0-0 table %d 2>/dev/null",
              ROUTE_PREF, ROUTE_TABLE);
     rc = system(cmd);
@@ -1165,6 +1249,10 @@ static int apply(const char *stage, const char *rootfs) {
     }
     int n = snprintf(log + lused, sizeof log - lused,
                      "apply rule pref %d -> table %d rc=%d\n", ROUTE_PREF, ROUTE_TABLE, rc);
+    if (n > 0 && lused + (size_t)n < sizeof log) lused += (size_t)n;
+  } else {
+    int n = snprintf(log + lused, sizeof log - lused,
+                     "apply: no live default route matched plan; Linux route table left empty\n");
     if (n > 0 && lused + (size_t)n < sizeof log) lused += (size_t)n;
   }
 

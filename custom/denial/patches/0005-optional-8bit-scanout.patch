@@ -1,0 +1,21 @@
+diff --git a/compositor/kms/src/kms_state.rs b/compositor/kms/src/kms_state.rs
+index 51026d9..6ef39ec 100644
+--- a/compositor/kms/src/kms_state.rs
++++ b/compositor/kms/src/kms_state.rs
+@@ -80,6 +80,16 @@ fn prefer_eight_bit_scanout(
+     hdr: bool,
+     scene_target: SceneTarget,
+ ) -> bool {
++    // HyperLinux: Xiaomi 15 msm_drm advertises XR30 LINEAR on its primary
++    // plane, but scanning out a 10-bit LINEAR buffer shows a full-width
++    // 20-40 px noise band. HYPERLINUX_FORCE_8BIT makes the output pool pick
++    // 8-bit XR24 (LINEAR) instead, for SDR outputs only.
++    if !hdr
++        && std::env::var_os("HYPERLINUX_FORCE_8BIT")
++            .is_some_and(|value| !value.is_empty() && value != "0")
++    {
++        return true;
++    }
+     is_amdgpu && planes_on && !hdr && scene_target == SceneTarget::None
+ }
+ 

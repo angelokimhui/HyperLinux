@@ -69,7 +69,7 @@ Start with **A with software rendering** for the first Denial bring-up; fall bac
 - Kernel kgsl loads Adreno firmware from `/vendor`; GPU clock/thermal stay on stock `msm-adreno-tz`.
 - **Resolved:** Denial's Smithay/GBM output path needs a DRM node (it opens `/dev/dri/card0` via libseat and requires DRM master), but its EGL/GBM display works on that node with `MESA_LOADER_DRIVER_OVERRIDE=zink` and `VK_DRIVER_FILES=.../freedreno_icd.aarch64.json`; GBM buffers are allocated on card0 and Turnip renders on `/dev/kgsl-3d0`.
 - **Custom Mesa:** built from pinned Mesa 26.3.3 with `-Dfreedreno-kmds=kgsl -Dgallium-drivers=freedreno,zink -Dvulkan-drivers=freedreno -Dglvnd=disabled`; the patch, build script and install script live in [`custom/mesa/`](../custom/mesa/). `install.sh` must replace Debian's GLVND `libEGL.so.1`/`libGLESv2.so.2` wrappers or EGL stays on Debian's Mesa version.
-- **Fallback:** Denial `--software-rendering` (Mesa `kms_swrast` / llvmpipe); fine for bring-up on 8 cores.
+- **Fallback:** Denial `--software-rendering` (Mesa `kms_swrast` over `softpipe`); fine for bring-up on 8 cores.
 - `LIBSEAT_BACKEND=builtin` + `SEATD_VTBOUND=0` is required inside the chroot (Android has no `/dev/tty0` for VT activation).
 
 ## Userspace / chroot

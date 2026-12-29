@@ -29,8 +29,9 @@ seen as `/mnt/host/custom` inside the chroot).
 - `vulkaninfo` → `Adreno (TM) 830` / `turnip Mesa driver` / `Mesa 26.3.3`.
 - `eglinfo -B -p gbm` with the env above → `zink Vulkan 1.4(Adreno (TM) 830 (MESA_TURNIP))`.
 - `deniald` (GLES compositor) initializes EGL/GLES and reaches the atomic KMS
-  `TEST_ONLY` state; pre-takeover it stops there with `Permission denied` because
+  `TEST_ONLY` state; pre-takeover it cannot apply the atomic commit because
   SurfaceFlinger owns DRM master.
+- `--software-rendering` uses `kms_swrast` over `softpipe` (verified: `GL Renderer: "softpipe"`).
 
 ## Related runtime scripts (not in `custom/`)
 

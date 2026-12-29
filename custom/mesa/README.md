@@ -68,9 +68,10 @@ With that, inside the chroot (even before takeover, without DRM master):
   `Mesa 26.3.3`;
 - `deniald --device /dev/dri/card0 --output-config /etc/denial/outputs.conf`
   gets all the way to `testing initial atomic scanout state` and only fails
-  with `Permission denied` on the KMS `TEST_ONLY` commit because SurfaceFlinger
-  still holds DRM master. After takeover stops HyperOS's display owners it is
-  expected to proceed (first guarded takeover test pending).
+  then fails in cleanup (`crtc::Handle(271) has no active mode to restore`)
+  because SurfaceFlinger still holds DRM master and the atomic commit cannot
+  be applied. After takeover stops HyperOS's display owners it is expected to
+  proceed (first guarded takeover test pending).
 
 Without `MESA_LOADER_DRIVER_OVERRIDE=zink`, EGL tries the freedreno `msm`
 Gallium driver on the msm_drm node (no GPU winsys on this kernel) and fails.
@@ -140,5 +141,6 @@ with `failed to add any EGLConfigs`.
 - `usr/share/drirc.d/00-{mesa,turnip,zink,msm}-defaults.conf`
 
 Installing the payload over the Debian Mesa package is intentional: Debian's
-Mesa remains as the backed-up llvmpipe software fallback, while the payload
-supplies Turnip with kgsl and zink.
+Mesa files remain backed up in `/root/mesa-debian-backup` for rollback, while
+the payload supplies Turnip with kgsl, zink, and the `softpipe`/`kms_swrast`
+software fallback.

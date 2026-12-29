@@ -2991,9 +2991,16 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
   }
   AtomicArrays a;
   aa_reset(&a);
-  uint32_t cp[1] = { k.conn_crtc_prop };
-  uint64_t cv[1] = { k.crtc };
-  if (!aa_obj(&a, k.conn, 1, cp, cv)) { kms_close(&k); return 1; }
+  uint32_t cp[2];
+  uint64_t cv[2];
+  int cn = 0;
+  cp[cn] = k.conn_crtc_prop; cv[cn] = k.crtc; cn++;
+  if (k.conn_ft_prop) {
+    cp[cn] = k.conn_ft_prop;
+    cv[cn] = k.conn_ft_val;
+    cn++;
+  }
+  if (!aa_obj(&a, k.conn, cn, cp, cv)) { kms_close(&k); return 1; }
   uint32_t rp[64];
   uint64_t rv[64];
   int rn = 0;

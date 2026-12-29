@@ -12,6 +12,7 @@ outside the stage rootfs.
 | `90-hyperlinux.conf` | Disables the unusable msm_drm `Virtual-1`/`Virtual-2` connectors, sets `primary=DSI-1` and `scale=DSI-1,2.0` (200% scaling → 600×1335 logical phone layout). Installed as `/etc/denial/outputs.conf.d/90-hyperlinux.conf` and `/root/.config/denial/outputs.conf` (HyperLinux sessions run as root, so the writable root user config is authoritative) |
 | `hyperlinux-network-status` | Installed to `/usr/local/bin`: prints captured Wi-Fi, DNS, route and SIM/cellular status from `/run/hyperlinux/network/state.json` (`--json` dumps raw JSON) |
 | `denial-settings-mobile.json` | Seed `/root/.config/denial/settings.json` (only if absent) with Denial Mobile power settings: idle DPMS/lock disabled, suspend off, so bring-up sessions do not blank+lock after 30 s |
+| `install-apps.sh` | Install the curated desktop app set (`foot`, `firefox-esr`, `nautilus`, `gnome-text-editor`, `gnome-calculator`, `imv`, `mpv`, plus X11 `mousepad`/`thunar`), icons/emoji fonts, `grim`, `wlopm`, `iproute2`, `iw`, `rfkill`, `wpasupplicant`, NetworkManager/ModemManager |
 | `denial-nested-test.sh` | Diagnostic only: Weston headless + `deniald --wayland`. Fails before takeover because `deniald` needs DRM master; see `docs/backend-status.md` |
 
 Order for a fresh rootfs:
@@ -25,6 +26,7 @@ sh /mnt/host/custom/mesa/build.sh
 sh /mnt/host/custom/mesa/install.sh
 sh /mnt/host/custom/denial/build.sh
 sh /mnt/host/custom/denial/install.sh
+sh /mnt/host/custom/rootfs/install-apps.sh
 ```
 
 Notes:

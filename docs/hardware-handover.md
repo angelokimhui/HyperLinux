@@ -5,30 +5,50 @@ HyperLinux chroot session and restored to HyperOS on return. Everything here
 is runtime-only (see [safety.md](safety.md)); nothing writes partitions or
 persistent properties.
 
-## Network handover
+## Network handover (Wi-Fi + SIM/cellular)
 
 HyperLinux runs in the same kernel network namespace as Android and does not
-create a new namespace, so `wlan0` / `rmnet_data*` IP addresses and routes
-remain valid during the session.
+create a new namespace, so `wlan0` / `rmnet_data*` addresses remain valid.
+Android's policy routing uses per-network fwmark rules/tables, and the main
+table has no default route, so a plain chroot process cannot reach the internet
+without a Linux-visible default route and DNS.
 
+- **Port of Hyper-iOS hostlinks:** [`custom/network/hyperlinux-network`](../custom/network/hyperlinux-network)
+  is adapted from Hyper-iOS `relay/hostlinks-net.c` and
+  `relay/hostlinks-cellular.c` (MIT, same author). Before stopping HyperOS the
+  supervisor runs `--prepare`: it captures Android `dumpsys connectivity`
+  (active Wi-Fi/cellular default gateways, interface addresses, per-interface
+  DNS, Wi-Fi SSID/BSSID/RSSI/standard), cached `iw dev wlan0 scan dump`, and
+  `dumpsys telephony.registry` + SIM props into `logs/network/`.
+- **Linux connectivity:** after `mount_rootfs`, `--apply` installs the captured
+  IPv4 default routes in private table `51820` with `ip rule pref 520` scoped
+  to `uidrange 0-0` (fallback: all-uid rule), writes the real Android DNS
+  servers to rootfs `/etc/resolv.conf`, and publishes `state.json`,
+  `wifi.json`, `cellular.json` and the 132-byte `cellular.bin` IDCL record under
+  `/run/hyperlinux/network/` and `/etc/hyperlinux/`. Wi-Fi is metric 100;
+  cellular mobile data is metric 200 fallback. `hyperlinux-network-status`
+  (installed in `/usr/local/bin`) prints the captured Wi-Fi/SIM/route state.
+- **Return/recovery:** `--cleanup` deletes rule pref 520 and flushes table
+  51820 before HyperOS restarts; it is also called on stale-session recovery
+  and at `start`, so a crashed session cannot leave an interfering rule.
 - **Wi-Fi association:** `wpa_supplicant` is paused with `SIGSTOP` before
-  `zygote` is stopped; the kernel association stays up. On return it is
-  released (`SIGCONT`, then `TERM`/`KILL`) so init restarts it cleanly.
-- **Network services:** `netd` and `wificond` are not stopped by the supervisor;
-  after the session they are restarted from zygote's `onrestart` path together
-  with `vendor.ipacm` (and `audioserver`, `cameraserver`, `media`).
-- **DNS:** netd's resolver belongs to the stopped framework, so the supervisor
-  reads the live network DNS servers from `dumpsys connectivity`
-  (`DnsAddresses:`) before stopping anything, writes them plus public fallbacks
-  (`1.1.1.1`, `8.8.8.8`) to `$ROOTFS/etc/resolv.conf`, and logs the addresses,
-  routes, and interface states to `$STAGE/logs/network.log` at
-  `before-takeover`, `session-start`, and `after-restore`.
-- **Validation:** inside the chroot `ip addr`, `ip route`, and DNS resolution
-  should still work during a session (e.g. `curl`/`getent hosts`). After return
-  `wlan0`/`rmnet_data2` routes, `netd`, `wificond`, and `wpa_supplicant` should
-  be up again (the return log prints all three service states).
-- **Optional later:** NetworkManager inside those rootfs managing `wlan0`
-  directly, or a socket bridge if a future namespaced session is introduced.
+  `zygote` stops; the kernel association stays up. On return it is released
+  (`SIGCONT`, then `TERM`/`KILL`) so init restarts it cleanly.
+- **Android services:** `netd` and `wificond` are not stopped by the
+  supervisor; after the session they are restarted from zygote's `onrestart`
+  path together with `vendor.ipacm` (and `audioserver`, `cameraserver`,
+  `media`). The Web/Android telephony services stop with `system_server`, so
+  SIM/telephony is a pre-takeover snapshot and mobile data uses the surviving
+  `rmnet_data*` PDN until return.
+- **Validation:** inside the chroot check `ip rule`, `ip route show table
+  51820`, `/etc/resolv.conf`, `getent hosts`/curl, and
+  `hyperlinux-network-status`; after return confirm rule/table removed,
+  `wlan0`/`rmnet_data*` routes, `netd`, `wificond`, and `wpa_supplicant` are
+  back. On-screen validation is pending after the next guarded session.
+- **Optional later:** run NetworkManager/ModemManager on an abstract Wi-Fi link
+  or bridge wpa_supplicant control commands into Denial's quick tiles; current
+  bridge keeps Linux internet + status working without disturbing Android's
+  live Wi-Fi association.
 
 ## Camera handover
 
@@ -56,11 +76,17 @@ remain valid during the session.
 - **Display:** Denial owns `/dev/dri/card0` via the guarded takeover. Demura
   backend is implemented in [`custom/demura/`](../custom/demura/): the
   supervisor snapshots the live HyperOS calibration properties + HFC
-  skip-blending planes before stopping anything, pre-attaches them in one
-  atomic commit before Denial starts, and Denial hides those HFC plane IDs via
-  `HYPERLINUX_DEMURA_PLANES` so its own commits leave them attached. Pending
-  on-screen verification after the next guarded session. See
-  [backend-status.md](backend-status.md).
+  skip-blending planes before stopping anything, then `--apply` mirrors the
+  Hyper-iOS SDE handshake (reset CRTC/connector + inherited planes, commit
+  mode-only, attach a normalized full-panel primary plane + HFC skip planes +
+  calibration properties in one `TEST_ONLY`-checked commit). Denial hides the
+  HFC plane IDs via `HYPERLINUX_DEMURA_PLANES`; a holder process keeps the
+  DRM fd/framebuffers alive while releasing master, and detaches HFC+primary
+  planes/removes framebuffers on return. Pending on-screen verification after
+  the next guarded session. The 20-40px full-width noise band on cold handoff
+  is cleared by a DSI-1 DPMS off/on cycle; the supervisor automates it at
+  startup with `wlopm` (Denial patch 0006 keeps one-shot output-power
+  requests across client disconnect).
 - **Touch/keys:** libinput enumerates `/dev/input/event*`; because the chroot
   has no udevd, the supervisor writes minimal udev database entries in the
   volatile `/run/udev/data` tmpfs. `DENIAL_LIBINPUT_PATH=1` selects the

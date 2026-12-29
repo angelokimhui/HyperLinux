@@ -446,7 +446,22 @@ apply_demura() {
 
 cleanup_demura() {
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
-  if [ ! -x "$_dbin" ] || [ ! -f "$STAGE/logs/demura.env" ]; then
+  if [ ! -f "$STAGE/logs/demura.env" ]; then
+    DEMURA_PLANES=""
+    return 0
+  fi
+  # Never touch KMS planes while HyperOS display services are running (for
+  # example after a reboot left a stale demura.env): those are SurfaceFlinger's
+  # own HFC planes now.
+  if [ "$(tprop init.svc.surfaceflinger)" = running ] ||
+     [ "$(tprop init.svc.vendor.qti.hardware.display.composer)" = running ]; then
+    log "demura: HyperOS display already running; skipping HFC cleanup"
+    rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
+    DEMURA_PLANES=""
+    return 0
+  fi
+  if [ ! -x "$_dbin" ]; then
+    rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
     DEMURA_PLANES=""
     return 0
   fi
@@ -455,6 +470,7 @@ cleanup_demura() {
   else
     log "demura: cleanup failed; HyperOS display restart will reset planes (see logs/demura.log)"
   fi
+  rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
   DEMURA_PLANES=""
 }
 

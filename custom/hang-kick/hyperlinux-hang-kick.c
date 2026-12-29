@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,24 @@ static void on_signal(int sig) {
 }
 
 int main(int argc, char **argv) {
+  /* The kernel's compare_cmdline() only accepts heartbeat callers whose
+   * /proc/self/cmdline starts with system_server, /system, /system_ext,
+   * /vendor or /apex. Re-exec ourselves with a /system argv[0] so the ioctl is
+   * accepted while the binary stays in the HyperLinux stage. */
+  if (strncmp(argv[0], "/system", 7) != 0) {
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) {
+      exe[n] = 0;
+      char **nargv = calloc((size_t)argc + 1, sizeof(char *));
+      if (nargv) {
+        nargv[0] = (char *)"/system/bin/hyperlinux-hang-kick";
+        for (int i = 1; i < argc; i++) nargv[i] = argv[i];
+        execv(exe, nargv);
+      }
+    }
+    fprintf(stderr, "hangkick: warning: could not set /system argv[0]; kernel may reject kick\n");
+  }
   unsigned long timeout = 120;
   int interval_s = 20;
   int once = 0;

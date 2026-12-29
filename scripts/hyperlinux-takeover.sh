@@ -36,6 +36,7 @@
 #   HYPERLINUX_DENIAL_PLANES=off|observe|on  Denial hardware-plane policy (default off; direct scanout artifacts on dada)
 #   HYPERLINUX_DENIAL_NO_RT=1        Disable Denial realtime CPU scheduling (default 1; avoids starving Android/watchdog)
 #   HYPERLINUX_FORCE_8BIT=1           Prefer 8-bit XR24 LINEAR scanout (default 1; 10-bit XR30 LINEAR shows a noise band on dada)
+#   HYPERLINUX_XWAYLAND=0            Do not start Xwayland (default 1: X11 apps such as thunar/mousepad work)
 set -u
 
 VERSION="0.1.0"
@@ -647,7 +648,12 @@ start_denial() {
     SESSION_PID=$!
     return 0
   fi
-  _args="--no-xwayland --no-polkit-agent"
+  _args="--no-polkit-agent"
+  # Xwayland is present in the rootfs and lets X11 apps (thunar, mousepad, ...)
+  # run under Denial. Set HYPERLINUX_XWAYLAND=0 to keep the old X-free session.
+  if [ "${HYPERLINUX_XWAYLAND:-1}" != 1 ]; then
+    _args="$_args --no-xwayland"
+  fi
   if [ "${HYPERLINUX_SOFTWARE:-0}" = 1 ]; then
     _args="$_args --software-rendering"
   fi
@@ -656,7 +662,8 @@ start_denial() {
     # shellcheck disable=SC2086
     setsid chroot "$R" /usr/bin/env -i \
       PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
-      XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial \
+      XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial XDG_SESSION_TYPE=wayland \
+      MOZ_ENABLE_WAYLAND=1 \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
@@ -672,7 +679,8 @@ start_denial() {
     # shellcheck disable=SC2086
     setsid chroot "$R" /usr/bin/env -i \
       PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
-      XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial \
+      XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial XDG_SESSION_TYPE=wayland \
+      MOZ_ENABLE_WAYLAND=1 \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \

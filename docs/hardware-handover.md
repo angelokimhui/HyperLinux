@@ -62,7 +62,7 @@ remain valid during the session.
   libinput path backend as a fallback.
 - **Return:** `custom/return-chord/bin/hyperlinux-return-chord` reads
   `/dev/input/event*` directly and writes `logs/return.request` once Volume
-  Up+Down are held for 1.5 s (`logs/chord.log` records key state changes).
+  Up+Down are held for 1 s (`HYPERLINUX_CHORD_MS` overrides; `logs/chord.log` records key state changes). The monitor is armed before HyperOS stops, restarted up to 5 times if it exits, and the supervisor returns as soon as `logs/return.request` appears.
 
 ## Reference hardware notes
 

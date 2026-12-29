@@ -23,7 +23,7 @@ hyperlinux-takeover.sh
   ├─ bind /dev /proc /sys /dev/pts into rootfs, enter mount/pid namespace + chroot
   └─ start session init (Denial session, or console MVP)
       │
-      │  Volume Up + Volume Down held ~1.5 s  (evdev)
+      │  Volume Up + Volume Down held ~1 s  (evdev)
       ▼
 hyperlinux-takeover.sh return path
   ├─ SIGTERM session processes, release DRM master

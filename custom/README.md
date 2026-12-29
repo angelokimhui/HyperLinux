@@ -10,7 +10,7 @@ seen as `/mnt/host/custom` inside the chroot).
 | [`mesa/`](mesa/) | Custom Mesa 26.3.3 (Turnip + zink with `-Dfreedreno-kmds=kgsl` for Adreno 830): build patches, `build.sh`, `install.sh` (GLVND/EGL fix + payload packaging), runtime env |
 | [`denial/`](denial/) | Patched Denial 0.7.12 compositor: `patches/0001-msm-prefer-plane-129.patch` (Xiaomi 15 msm_drm primary-plane selection), `build.sh`, `install.sh` |
 | [`rootfs/`](rootfs/) | Debian 13 trixie arm64 rootfs provisioning: `provision.sh`, Denial signed-repo setup, `90-hyperlinux.conf` outputs config/drop-in, headless diagnostic |
-| [`return-chord/`](return-chord/) | Static volume-key return monitor (`hyperlinux-return-chord`, bionic/aarch64) built from source: reads `/dev/input/event*` and writes `return.request` after holding Volume Up+Down for 1.5 s |
+| [`return-chord/`](return-chord/) | Static volume-key return monitor (`hyperlinux-return-chord`, bionic/aarch64) built from source: reads `/dev/input/event*` and writes `return.request` after holding Volume Up+Down for 1 s |
 | [`camera/`](camera/) | Android-side Camera2 NDK camera handover helper (`hyperlinux-camera`): lens capabilities + NV12 preview/still bridge over a stage socket (verified `--capabilities` pre-takeover) |
 
 ## What is patched / custom-built
@@ -23,7 +23,7 @@ seen as `/mnt/host/custom` inside the chroot).
 | Denial `0001-msm-prefer-plane-129.patch` | `denial/patches/` | Xiaomi 15 msm_drm plane 97 rejects atomic commits on the DSI CRTC with `EINVAL`; prefer plane 129 (the one SurfaceFlinger uses) |
 | Denial build/install | `denial/build.sh`, `denial/install.sh` | Pinned v0.7.12 source + cargo build of `deniald`; distribution binary backed up to `/root/denial-debian-backup` |
 | Denial outputs config | `rootfs/90-hyperlinux.conf` | Installed as `/etc/denial/outputs.conf.d/90-hyperlinux.conf` and `/root/.config/denial/outputs.conf`: disables msm_drm `Virtual-1`/`Virtual-2`, sets `primary=DSI-1` and `scale=DSI-1,3.0` (480 dpi = 3x) |
-| Return chord monitor | `return-chord/` | Replaces buffered `getevent` parsing: works around missing `getevent` flush and requires the validated 1.5 s Volume Up+Down hold |
+| Return chord monitor | `return-chord/` | Replaces buffered `getevent` parsing: works around missing `getevent` flush and requires a 1 s Volume Up+Down hold (armed before takeover; `HYPERLINUX_CHORD_MS` overrides) |
 | Camera handover helper | `camera/` | Android Camera2 NDK bridge for lenses/preview/stills (Linux consumer wiring pending); camera services restart on return |
 | Denial GPU env | `mesa/README.md`, `scripts/hyperlinux-takeover.sh` | `MESA_LOADER_DRIVER_OVERRIDE=zink` + `VK_DRIVER_FILES=.../freedreno_icd.aarch64.json` + `LIBSEAT_BACKEND=builtin` + `SEATD_VTBOUND=0` (GLES via zink → Turnip; Flutter Impeller via Turnip) |
 | Rootfs provisioning | `rootfs/` | Reproducible Denial install from signed repo + runtime packages |

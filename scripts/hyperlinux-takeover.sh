@@ -29,7 +29,7 @@
 #   HYPERLINUX_SOFTWARE=1            Pass --software-rendering to denial-session
 #   HYPERLINUX_ALLOW_RAPID_SWITCH=1  Skip the 3 minute cooldown (development only)
 #   HYPERLINUX_SESSION_TIMEOUT=SEC   Auto-return after SEC seconds of session (0 = off)
-#   HYPERLINUX_CHORD_MS=MS           Volume Up+Down hold time (default 1500 ms)
+#   HYPERLINUX_CHORD_MS=MS           Volume Up+Down hold time (default 1000 ms)
 #   HYPERLINUX_CAMERA_BRIDGE=1       Start the Camera2 NDK bridge on logs/camera.sock
 set -u
 
@@ -300,7 +300,7 @@ cmd_start() {
   HYPERLINUX_STAGE="$STAGE" HYPERLINUX_ALLOW_CUSTOM_STAGE="${HYPERLINUX_ALLOW_CUSTOM_STAGE:-0}" \
     HYPERLINUX_MODE="${HYPERLINUX_MODE:-denial}" HYPERLINUX_SOFTWARE="${HYPERLINUX_SOFTWARE:-0}" \
     HYPERLINUX_SESSION_TIMEOUT="${HYPERLINUX_SESSION_TIMEOUT:-0}" \
-    HYPERLINUX_CHORD_MS="${HYPERLINUX_CHORD_MS:-1500}" \
+    HYPERLINUX_CHORD_MS="${HYPERLINUX_CHORD_MS:-1000}" \
     DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
     HYPERLINUX_CAMERA_BRIDGE="${HYPERLINUX_CAMERA_BRIDGE:-0}" \
     "$_setsid" sh "$SELF" run </dev/null >>"$LOG_FILE" 2>&1 &
@@ -552,7 +552,7 @@ start_return_chord() {
   rm -f "$CHORD_LOG" 2>/dev/null || true
   CHORD_BIN="$STAGE/custom/return-chord/bin/hyperlinux-return-chord"
   if [ -x "$CHORD_BIN" ]; then
-    setsid "$CHORD_BIN" "$RETURN_FILE" "${HYPERLINUX_CHORD_MS:-1500}" </dev/null >>"$CHORD_LOG" 2>&1 &
+    setsid "$CHORD_BIN" "$RETURN_FILE" "${HYPERLINUX_CHORD_MS:-1000}" </dev/null >>"$CHORD_LOG" 2>&1 &
     CHORD_PID=$!
     return 0
   fi
@@ -619,6 +619,7 @@ cmd_run() {
   [ -L "$STAGE/logs" ] && { log "stage logs directory must not be a symlink"; return 1; }
   SESSION_PID=""
   CHORD_PID=""
+  CHORD_RESTARTS=0
   CAMERA_PID=""
   UI_STOPPED=0
   RESTORING=0
@@ -646,6 +647,8 @@ cmd_run() {
   trap on_signal INT TERM HUP
 
   log_network_state "before-takeover"
+  # Arm the return chord before stopping anything so it is live immediately.
+  start_return_chord
   pause_wpa_supplicant
 
   log "stopping HyperOS framework (zygote) and display (SurfaceFlinger, composer)"
@@ -688,7 +691,6 @@ cmd_run() {
   prepare_network
   setup_chroot_udev
   start_camera_bridge
-  start_return_chord
   start_denial
 
   _session_start=$(date +%s 2>/dev/null || echo 0)
@@ -709,6 +711,14 @@ cmd_run() {
          [ $((_now - _session_start)) -ge "${HYPERLINUX_SESSION_TIMEOUT}" ]; then
         log "session timeout (${HYPERLINUX_SESSION_TIMEOUT}s) reached; returning to HyperOS"
         break
+      fi
+    fi
+    if [ -n "${CHORD_PID:-}" ] && ! kill -0 "$CHORD_PID" 2>/dev/null; then
+      CHORD_PID=""
+      if [ "${CHORD_RESTARTS:-0}" -lt 5 ]; then
+        CHORD_RESTARTS=$((CHORD_RESTARTS + 1))
+        log "chord: monitor exited; restarting return chord monitor ($CHORD_RESTARTS/5)"
+        start_return_chord
       fi
     fi
     sleep 0.3

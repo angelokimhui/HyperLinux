@@ -42,6 +42,7 @@
 #   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
 #   HYPERLINUX_HANKKICK=0           Disable kernel hang_detect heartbeat helper during session (default 1)
 #   HYPERLINUX_NETDBUS=0            Disable chroot system D-Bus Wi-Fi/SIM status bridge for Denial (default 1)
+#   HYPERLINUX_KEEP_FRAMEWORK=1       Experimental: keep zygote/system_server/wpa alive (cellular+Wi-Fi data path), stop only display owners
 set -u
 
 VERSION="0.1.0"
@@ -429,6 +430,7 @@ cmd_start() {
     HYPERLINUX_NETWORK="${HYPERLINUX_NETWORK:-1}" \
     HYPERLINUX_HANKKICK="${HYPERLINUX_HANKKICK:-1}" \
     HYPERLINUX_NETDBUS="${HYPERLINUX_NETDBUS:-1}" \
+    HYPERLINUX_KEEP_FRAMEWORK="${HYPERLINUX_KEEP_FRAMEWORK:-0}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -842,9 +844,21 @@ cycle_display_power() {
     _i=$((_i + 1))
   done
   sleep 5
-  kill -0 "$SESSION_PID" 2>/dev/null || return 0
-  _out=$(_c_run /usr/bin/denialctl --json outputs || true)
-  if ! printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
+  # Wait for the initial output power-on (it can lag the control socket,
+  # especially under load, and a one-shot check skipped the band fix).
+  _ready=0
+  _i=0
+  while [ "$_i" -lt 60 ]; do
+    kill -0 "$SESSION_PID" 2>/dev/null || return 0
+    _out=$(_c_run /usr/bin/denialctl --json outputs || true)
+    if printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
+      _ready=1
+      break
+    fi
+    sleep 0.2
+    _i=$((_i + 1))
+  done
+  if [ "$_ready" != 1 ]; then
     log "display: DSI-1 not powered before cycle; skipping DPMS cycle"
     return 0
   fi
@@ -1027,6 +1041,20 @@ restore_hyperos() {
   cleanup_demura
   cleanup_network
   umount_rootfs
+  if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ] && pidof_ok system_server; then
+    log "stopping retained HyperOS framework before clean display/framework restart"
+    setprop ctl.stop zygote 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 50 ] && pidof_ok system_server; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    if pidof_ok system_server; then
+      for _p in $(pidof system_server 2>/dev/null); do kill -KILL "$_p" 2>/dev/null || true; done
+      sleep 0.5
+    fi
+    setprop ctl.stop surfaceflinger 2>/dev/null || true
+  fi
   if [ "${UI_STOPPED:-0}" = 1 ]; then
     if start_hyperos_ui; then
       log_network_state "after-restore"
@@ -1099,26 +1127,34 @@ cmd_run() {
   save_demura_snapshot
   # Arm the return chord before stopping anything so it is live immediately.
   start_return_chord
-  pause_wpa_supplicant
-
-  log "stopping HyperOS framework (zygote) and display (SurfaceFlinger, composer)"
-  UI_STOPPED=1
-  setprop ctl.stop zygote 2>/dev/null || true
-  _i=0
-  while [ "$_i" -lt 50 ] && [ "$(tprop init.svc.zygote)" = running ]; do
-    sleep 0.1
-    _i=$((_i + 1))
-  done
-  _i=0
-  while [ "$_i" -lt 50 ] && pidof_ok system_server; do
-    sleep 0.1
-    _i=$((_i + 1))
-  done
-  if pidof_ok system_server; then
-    for _p in $(pidof system_server 2>/dev/null); do kill -KILL "$_p" 2>/dev/null || true; done
-    sleep 0.5
+  if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ]; then
+    # Experimental: keeping system_server/zygote alive preserves the telephony
+    # data call (cellular PDN) and wpa_supplicant association; stopping only
+    # SurfaceFlinger/composer still frees DRM/KMS for Denial. Hang-kick runs as
+    # a safety net in case system_server dies while its display is gone.
+    log "keeping HyperOS framework alive (network/telephony path stays up); stopping display owners only"
+  else
+    pause_wpa_supplicant
+    log "stopping HyperOS framework (zygote) and display (SurfaceFlinger, composer)"
+    UI_STOPPED=1
+    setprop ctl.stop zygote 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 50 ] && [ "$(tprop init.svc.zygote)" = running ]; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    _i=0
+    while [ "$_i" -lt 50 ] && pidof_ok system_server; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    if pidof_ok system_server; then
+      for _p in $(pidof system_server 2>/dev/null); do kill -KILL "$_p" 2>/dev/null || true; done
+      sleep 0.5
+    fi
+    log "zygote=$(tprop init.svc.zygote) system_server=$(pidof system_server 2>/dev/null || echo none)"
   fi
-  log "zygote=$(tprop init.svc.zygote) system_server=$(pidof system_server 2>/dev/null || echo none)"
+  UI_STOPPED=1
 
   setprop ctl.stop surfaceflinger 2>/dev/null || true
   _i=0

@@ -1161,6 +1161,8 @@ static int apply(const char *stage, const char *rootfs) {
    * use the plan only as a preference. */
   char pref_wifi[IFNAMSIZ] = "", pref_cell[IFNAMSIZ] = "";
   int metric_wifi = 100, metric_cell = 200;
+  struct IfacePlan planned[8];
+  int nplanned = 0;
   FILE *pf = fopen(path, "r");
   if (pf) {
     char line[512];
@@ -1171,14 +1173,21 @@ static int apply(const char *stage, const char *rootfs) {
       char *gw = strtok_r(NULL, "|", &save);
       char *metric = strtok_r(NULL, "|", &save);
       char *transport = strtok_r(NULL, "|", &save);
-      (void)gw;
-      if (!iface || !metric || !transport) continue;
+      char *addr = strtok_r(NULL, "|", &save);
+      if (!iface || !gw || !metric || !transport || nplanned >= 8) continue;
+      struct IfacePlan *pl = &planned[nplanned++];
+      memset(pl, 0, sizeof *pl);
+      snprintf(pl->iface, sizeof pl->iface, "%s", iface);
+      snprintf(pl->gw, sizeof pl->gw, "%s", gw);
+      snprintf(pl->addr, sizeof pl->addr, "%s", addr ? addr : "");
+      snprintf(pl->transport, sizeof pl->transport, "%s", transport);
+      pl->metric = atoi(metric);
       if (!strcmp(transport, "wifi") && !pref_wifi[0]) {
         snprintf(pref_wifi, sizeof pref_wifi, "%s", iface);
-        metric_wifi = atoi(metric);
+        metric_wifi = pl->metric;
       } else if (!strcmp(transport, "cellular") && !pref_cell[0]) {
         snprintf(pref_cell, sizeof pref_cell, "%s", iface);
-        metric_cell = atoi(metric);
+        metric_cell = pl->metric;
       }
     }
     fclose(pf);
@@ -1208,6 +1217,35 @@ static int apply(const char *stage, const char *rootfs) {
       chosen[nchosen++] = *r;
       if (is_wifi) { have_wifi = 1; r->metric = metric_wifi > 0 ? metric_wifi : 100; }
       else { have_cell = 1; r->metric = metric_cell > 0 ? metric_cell : 200; }
+    }
+  }
+
+  /* If Android tore down the data/wifi interfaces after system_server died,
+   * try to restore the captured interface addresses and gateways (volatile
+   * kernel state; HyperOS netd reconfigures them again on return). */
+  int nfallback = 0;
+  if (nchosen == 0) {
+    for (int i = 0; i < nplanned; i++) {
+      struct IfacePlan *pl = &planned[i];
+      if (!valid_token(pl->iface, NULL) || !valid_token(pl->gw, NULL) || !pl->addr[0]) continue;
+      char syspath[128];
+      snprintf(syspath, sizeof syspath, "/sys/class/net/%s", pl->iface);
+      if (access(syspath, F_OK) != 0) continue;
+      char cmd[512];
+      snprintf(cmd, sizeof cmd, "/system/bin/ip link set %s up 2>/dev/null", pl->iface);
+      int up_rc = system(cmd);
+      snprintf(cmd, sizeof cmd, "/system/bin/ip addr replace %s dev %s 2>/dev/null", pl->addr, pl->iface);
+      int addr_rc = system(cmd);
+      fprintf(stderr, "apply fallback %s addr=%s link_up_rc=%d addr_rc=%d\n",
+              pl->iface, pl->addr, up_rc, addr_rc);
+      if (addr_rc != 0) {
+        snprintf(cmd, sizeof cmd, "/system/bin/ip addr add %s dev %s 2>/dev/null", pl->addr, pl->iface);
+        addr_rc = system(cmd);
+      }
+      if (addr_rc != 0) continue;
+      chosen[nchosen++] = *pl;
+      nfallback++;
+      if (nchosen >= 3) break;
     }
   }
 
@@ -1293,8 +1331,8 @@ static int apply(const char *stage, const char *rootfs) {
   }
   sync();
   fprintf(stderr, "%s", log);
-  fprintf(stderr, "apply: %d default route(s) in table %d, rule pref %d, resolv.conf updated\n",
-          routes, ROUTE_TABLE, ROUTE_PREF);
+  fprintf(stderr, "apply: %d default route(s) in table %d, rule pref %d, fallback_ifaces=%d, resolv.conf updated\n",
+          routes, ROUTE_TABLE, ROUTE_PREF, nfallback);
   return 0;
 }
 

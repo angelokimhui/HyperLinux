@@ -45,4 +45,11 @@ install -m 0644 "$SCRIPT_DIR/90-hyperlinux.conf" \
 install -m 0644 "$SCRIPT_DIR/90-hyperlinux.conf" \
   /root/.config/denial/outputs.conf
 
+# Configure the Denial Mobile shell by default (the supervisor also exports
+# DENIAL_SHELL_PROFILE=mobile).
+if ! grep -q '^DENIAL_SHELL_PROFILE=' /etc/denial/session.conf; then
+  printf '\n# HyperLinux: Xiaomi 15 phone uses the Denial mobile shell\nDENIAL_SHELL_PROFILE=mobile\n' \
+    >> /etc/denial/session.conf
+fi
+
 denial-session --check || true

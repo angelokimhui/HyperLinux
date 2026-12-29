@@ -34,12 +34,21 @@ without a Linux-visible default route and DNS.
 - **Wi-Fi association:** `wpa_supplicant` is paused with `SIGSTOP` before
   `zygote` stops; the kernel association stays up. On return it is released
   (`SIGCONT`, then `TERM`/`KILL`) so init restarts it cleanly.
-- **Android services:** `netd` and `wificond` are not stopped by the
-  supervisor; after the session they are restarted from zygote's `onrestart`
-  path together with `vendor.ipacm` (and `audioserver`, `cameraserver`,
-  `media`). The Web/Android telephony services stop with `system_server`, so
-  SIM/telephony is a pre-takeover snapshot and mobile data uses the surviving
-  `rmnet_data*` PDN until return.
+- **Android services / cellular PDN:** `netd` and `wificond` are not stopped by
+  the supervisor; after the session they are restarted from zygote's
+  `onrestart` path together with `vendor.ipacm` (and `audioserver`,
+  `cameraserver`, `media`). **Important:** stopping `zygote` makes `init`
+  SIGKILL all `/system` and `/apps` processes (`com.android.phone`,
+  `com.qti.phone`, etc. — seen in `dmesg`), which tears down the cellular PDN;
+  simply copying the route/address/table is not enough (TCP times out). Wi-Fi
+  association survives because `wpa_supplicant` is frozen. Experimental
+  `HYPERLINUX_FREEZE_FRAMEWORK=1` keeps zygote running and SIGSTOPs
+  `system_server` + phone/qti.phone instead, stopping only SF/composer to free
+  DRM; hang-kick keeps `/dev/Monitor_Hang` alive while `system_server` is
+  frozen, and restore kills the frozen processes before restarting the
+  framework cleanly. `HYPERLINUX_KEEP_FRAMEWORK=1` (stop only display, leave
+  framework running) was tried and rejected: `system_server` crashes with
+  `DEAD_OBJECT` in WindowManager transitions when SurfaceFlinger dies.
 - **Validation:** inside the chroot check `ip rule`, `ip route show table
   51820`, `/etc/resolv.conf`, `getent hosts`/curl, and
   `hyperlinux-network-status`; after return confirm rule/table removed,
@@ -96,9 +105,13 @@ without a Linux-visible default route and DNS.
   DRM fd/framebuffers alive while releasing master, and detaches HFC+primary
   planes/removes framebuffers on return. Pending on-screen verification after
   the next guarded session. The 20-40px full-width noise band on cold handoff
-  is cleared by a DSI-1 DPMS off/on cycle; the supervisor automates it at
-  startup with `wlopm` (Denial patch 0006 keeps one-shot output-power
-  requests across client disconnect).
+  was verified cleared by a DSI-1 DPMS off/on cycle; the supervisor automates
+  it at startup with `wlopm` (Denial patch 0006 keeps one-shot output-power
+  requests across client disconnect; the cycle now waits for initial power-on
+  and polls 100 ms for off/on, still visible as a ~2 s flicker after desktop
+  appears). Experimental `HYPERLINUX_PRE_DPMS=1` powers DSI-1 off via
+  `modetest` before Denial starts so its first power-on is the cycle while the
+  panel is dark; skipped automatically while demura is active.
 - **Touch/keys:** libinput enumerates `/dev/input/event*`; because the chroot
   has no udevd, the supervisor writes minimal udev database entries in the
   volatile `/run/udev/data` tmpfs. `DENIAL_LIBINPUT_PATH=1` selects the

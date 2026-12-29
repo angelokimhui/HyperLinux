@@ -43,7 +43,7 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 | [`scripts/probe-device.sh`](scripts/probe-device.sh) | Read-only device capability probe (kgsl, DRM, namespaces, root) |
 | [`scripts/hyperlinux-ctl.sh`](scripts/hyperlinux-ctl.sh) | Root control script bundled into the app (`info`, `check`, `switch`, `return`) |
 | [`scripts/hyperlinux-takeover.sh`](scripts/hyperlinux-takeover.sh) | Guarded HyperOS takeover/return supervisor (stops/restarts framework + display owners, runs Denial in the chroot, Volume Up+Down return chord) |
-| [`custom/`](custom/) | Project-specific components: custom Mesa 26.3.3 patches/build/install (Turnip + zink via kgsl) and rootfs provisioning scripts |
+| [`custom/`](custom/) | Project-specific components: custom Mesa 26.3.3 patches/build/install (Turnip + zink via kgsl), patched Denial 0.7.12 compositor (msm_drm plane fix), and rootfs provisioning scripts |
 | [`dev/`](dev/) | Development helpers: chroot entry, Mesa build wrapper |
 | [`docs/backend-status.md`](docs/backend-status.md) | Pre-takeover backend bring-up results on the Xiaomi 15 |
 | [`app/`](app) | Standalone Android app project (no external UI libraries) |

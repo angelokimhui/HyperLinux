@@ -22,6 +22,8 @@ HyperLinux **must not modify the system**. The bootloader stays locked, root is 
 
 ## Return-path checklist
 
+Before **starting** a takeover, clear the volatile Xiaomi RescueParty window with `crashrecovery.*` resets (see `reset_crashrecovery_window` in `scripts/hyperlinux-takeover.sh`): `crashrecovery.boot_mitigation_start=-3600001`, `crashrecovery.rescue_boot_count=0`, `crashrecovery.rescue_boot_start=0`, `crashrecovery.attempting_reboot=false`, `crashrecovery.attempting_factory_reset=false`. Only these volatile properties may be written; `persist.*` RescueParty/boot history is never touched.
+
 Every takeover must, before reporting success:
 
 1. Terminate the Linux session and release DRM master / evdev grabs.

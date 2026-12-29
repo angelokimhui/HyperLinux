@@ -15,7 +15,7 @@ jobs:
           for f in $(find scripts custom dev -type f -name '*.sh' 2>/dev/null); do
             bash -n "$f"
           done
-          for f in custom/mesa/install.sh; do
+          for f in custom/mesa/install.sh custom/denial/install.sh; do
             sh -n "$f"
           done
       - name: Shellcheck

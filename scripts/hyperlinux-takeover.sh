@@ -13,6 +13,11 @@
 #     crashrecovery.* props, cpufreq floors);
 #   - a reboot always restores HyperOS; restore failure triggers reboot.
 #
+# RescueParty guard: before stopping anything, `start` clears only the volatile
+# crashrecovery.* properties (boot_mitigation_start, rescue_boot_count,
+# rescue_boot_start, attempting_reboot, attempting_factory_reset). Persistent
+# persist.* values are never written (see docs/safety.md).
+#
 # Usage:
 #   hyperlinux-takeover.sh start     Start a detached session (returns immediately)
 #   hyperlinux-takeover.sh return    Ask the session to restore HyperOS (or recover)
@@ -113,6 +118,17 @@ release_wpa_supplicant() {
   return 0
 }
 
+# Reset only volatile crashrecovery.* properties (lost on reboot) so repeated
+# takeovers do not trip Xiaomi RescueParty. Never write persist.* or ro.*.
+reset_crashrecovery_window() {
+  setprop crashrecovery.boot_mitigation_start -3600001 2>/dev/null || true
+  setprop crashrecovery.rescue_boot_count 0 2>/dev/null || true
+  setprop crashrecovery.rescue_boot_start 0 2>/dev/null || true
+  setprop crashrecovery.attempting_reboot false 2>/dev/null || true
+  setprop crashrecovery.attempting_factory_reset false 2>/dev/null || true
+  log "rescue: cleared volatile crashrecovery window (rescue_boot_count=$(tprop crashrecovery.rescue_boot_count) mitigation_start=$(tprop crashrecovery.boot_mitigation_start))"
+}
+
 # Start composer -> SurfaceFlinger -> zygote and wait for ActivityManager.
 # Mirrors zygote's init onrestart services and resets only the volatile
 # crashrecovery.* window so repeated takeovers do not trip RescueParty.
@@ -154,11 +170,7 @@ start_hyperos_ui() {
     _i=$((_i + 1))
   done
   sleep 0.5
-  setprop crashrecovery.boot_mitigation_start -3600001 2>/dev/null || true
-  setprop crashrecovery.rescue_boot_count 0 2>/dev/null || true
-  setprop crashrecovery.rescue_boot_start 0 2>/dev/null || true
-  setprop crashrecovery.attempting_reboot false 2>/dev/null || true
-  setprop crashrecovery.attempting_factory_reset false 2>/dev/null || true
+  reset_crashrecovery_window
   setprop ctl.start zygote 2>/dev/null || true
   _i=0
   while [ "$_i" -lt 50 ]; do
@@ -271,6 +283,8 @@ cmd_start() {
     esac
   fi
   rm -f "$RETURN_FILE" "$OK_FILE" "$STAGE/logs/wpa.paused" 2>/dev/null || true
+  # Clear the RescueParty window before anything is stopped.
+  reset_crashrecovery_window
 
   _setsid=$(command -v setsid 2>/dev/null || true)
   [ -n "$_setsid" ] || _setsid=/system/bin/setsid
@@ -479,6 +493,7 @@ cmd_run() {
   echo $$ > "$PID_FILE"
   : > "$SESSION_FILE"
   echo hyperlinux-takeover > /sys/power/wake_lock 2>/dev/null || true
+  reset_crashrecovery_window
 
   on_exit() {
     _st=$?

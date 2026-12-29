@@ -8,7 +8,8 @@ seen as `/mnt/host/custom` inside the chroot).
 | Directory | What it is |
 |---|---|
 | [`mesa/`](mesa/) | Custom Mesa 26.3.3 (Turnip + zink with `-Dfreedreno-kmds=kgsl` for Adreno 830): build patches, `build.sh`, `install.sh` (GLVND/EGL fix + payload packaging), runtime env |
-| [`rootfs/`](rootfs/) | Debian 13 trixie arm64 rootfs provisioning: `provision.sh`, Denial signed-repo setup, headless diagnostic |
+| [`denial/`](denial/) | Patched Denial 0.7.12 compositor: `patches/0001-msm-prefer-plane-129.patch` (Xiaomi 15 msm_drm primary-plane selection), `build.sh`, `install.sh` |
+| [`rootfs/`](rootfs/) | Debian 13 trixie arm64 rootfs provisioning: `provision.sh`, Denial signed-repo setup, `90-hyperlinux.conf` outputs drop-in, headless diagnostic |
 
 ## What is patched / custom-built
 
@@ -17,6 +18,9 @@ seen as `/mnt/host/custom` inside the chroot).
 | Mesa 26.3.3 `0001-build-dril-with-kgsl.patch` | `mesa/patches/` | Build `libdril_dri.so` (+ `zink_dri.so`) with Wayland-only + kgsl, no X11/GLX |
 | Mesa build recipe | `mesa/build.sh` | Pinned tarball (SHA-256) + flags: `-Dfreedreno-kmds=kgsl -Dgallium-drivers=freedreno,zink,softpipe -Dvulkan-drivers=freedreno -Dglvnd=disabled -Dplatforms=wayland` (`softpipe` = software fallback) |
 | Mesa install / payload | `mesa/install.sh` | Replaces Debian GLVND wrappers so `libEGL.so.1`/`libGLESv2.so.2` use our 26.3.3 libs; packages `/mnt/host/mesa-kgsl`; backs up Debian Mesa to `/root/mesa-debian-backup` |
+| Denial `0001-msm-prefer-plane-129.patch` | `denial/patches/` | Xiaomi 15 msm_drm plane 97 rejects atomic commits on the DSI CRTC with `EINVAL`; prefer plane 129 (the one SurfaceFlinger uses) |
+| Denial build/install | `denial/build.sh`, `denial/install.sh` | Pinned v0.7.12 source + cargo build of `deniald`; distribution binary backed up to `/root/denial-debian-backup` |
+| Denial outputs drop-in | `rootfs/90-hyperlinux.conf` | Installed as `/etc/denial/outputs.conf.d/90-hyperlinux.conf`: disables msm_drm `Virtual-1`/`Virtual-2`, `primary=DSI-1` |
 | Denial GPU env | `mesa/README.md`, `scripts/hyperlinux-takeover.sh` | `MESA_LOADER_DRIVER_OVERRIDE=zink` + `VK_DRIVER_FILES=.../freedreno_icd.aarch64.json` + `LIBSEAT_BACKEND=builtin` + `SEATD_VTBOUND=0` (GLES via zink → Turnip; Flutter Impeller via Turnip) |
 | Rootfs provisioning | `rootfs/` | Reproducible Denial install from signed repo + runtime packages |
 
@@ -29,8 +33,10 @@ seen as `/mnt/host/custom` inside the chroot).
 - `vulkaninfo` → `Adreno (TM) 830` / `turnip Mesa driver` / `Mesa 26.3.3`.
 - `eglinfo -B -p gbm` with the env above → `zink Vulkan 1.4(Adreno (TM) 830 (MESA_TURNIP))`.
 - `deniald` (GLES compositor) initializes EGL/GLES and reaches the atomic KMS
-  `TEST_ONLY` state; pre-takeover it cannot apply the atomic commit because
-  SurfaceFlinger owns DRM master.
+  `TEST_ONLY` state. On the stock kernel HyperOS SurfaceFlinger owns DRM master
+  until takeover; the plane-selection patch makes Denial choose plane 129 for
+  DSI-1 (see `denial/README.md`). The full on-screen mobile-session test is
+  still pending.
 - `--software-rendering` uses `kms_swrast` over `softpipe` (verified: `GL Renderer: "softpipe"`).
 
 ## Related runtime scripts (not in `custom/`)

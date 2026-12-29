@@ -1,0 +1,69 @@
+# Denial compositor (patched for Xiaomi 15 msm_drm)
+
+HyperLinux runs the [Denial WM](https://github.com/denialwm/denial) 0.7.12
+compositor (`deniald`) inside the Debian 13 arm64 chroot. The distribution
+binary cannot start on the Xiaomi 15 stock kernel without one small patch:
+
+- **`patches/0001-msm-prefer-plane-129.patch`** — `msm_drm` exposes multiple
+  KMS planes as `PRIMARY` with `possible_crtcs=0xff`. The kernel lists plane
+  `97` first, but atomic commits on the DSI CRTC (`206`) with plane 97 are
+  rejected with `EINVAL` (verified with a standalone libdrm probe: the same
+  `TEST_ONLY` request succeeds on plane `129`, which SurfaceFlinger uses).
+  Smithay's `create_surface` picks the first primary plane returned by
+  `GETPLANERESOURCE`, so Denial selected plane 97 and failed at
+  `Error testing state on device Some("/dev/dri/card0") (Invalid argument)`.
+  The patch reorders the returned plane handles so plane `129` is preferred
+  when both plane `97` and plane `129` exist (a Xiaomi 15 / SM8750-specific
+  workaround; other devices keep the kernel order).
+
+No other Denial changes are needed. The Flutter shell bundle and
+`libflutter_engine.so` come from the signed `denial` /
+`denial-flutter-engine` packages; only `/usr/bin/deniald` is rebuilt. The
+original distribution binary is backed up to `/root/denial-debian-backup/deniald`
+by `install.sh`.
+
+## Output configuration (msm_drm Virtual connectors)
+
+The same device also reports `Virtual-1` and `Virtual-2` connectors as
+connected with modes (1200x2670x120cmd and 5120x2560), which are not real
+display sinks. The rootfs provisioning installs
+[`../rootfs/90-hyperlinux.conf`](../rootfs/90-hyperlinux.conf) as
+`/etc/denial/outputs.conf.d/90-hyperlinux.conf`:
+
+```
+disabled=Virtual-1
+disabled=Virtual-2
+primary=DSI-1
+```
+
+This keeps Denial from trying to modeset the virtual connectors. It is a
+package-supported drop-in; `/etc/denial/outputs.conf` itself stays untouched.
+
+## Build
+
+Run inside the staged Debian 13 arm64 rootfs as root (see
+`dev/enter-chroot.sh`). `build.sh` installs the required development packages
+from Debian (including `rustc`/`cargo` 1.99 from trixie-backports, since Denial
+requires Rust >= 1.98), downloads and verifies the pinned v0.7.12 tarball,
+applies `patches/`, and runs `cargo build --release --bin deniald --features
+flutter`.
+
+```sh
+sh /mnt/host/custom/denial/build.sh     # -> /mnt/host/denial-install/usr/bin/deniald
+sh /mnt/host/custom/denial/install.sh   # backs up + installs /usr/bin/deniald
+```
+
+- Upstream tarball: `https://github.com/denialwm/denial/archive/refs/tags/v0.7.12.tar.gz`
+- SHA-256: `df6a58a95107a743955c9000aa096dae00e8f1550a8410f2b559123419eb20c1`
+- Build trees: `/mnt/host/denial-src`, `/mnt/host/denial-build`
+- Staged output: `/mnt/host/denial-install/usr/bin/deniald`
+
+The `denial` packages' runtime dependencies (`libseat`, `libinput`,
+`libxkbcommon`, `libgbm`, `libdrm`, `wayland`, EGL/GLES) are already installed
+by `provision.sh`; Mesa's GPU path is supplied by the custom Mesa payload in
+[`../mesa/`](../mesa/). `denialctl`, `denial-portal`, `denial-session` and the
+Flutter bundle remain the distribution versions.
+
+To build against a public fork of Denial, fork `denialwm/denial`, check out
+`v0.7.12`, apply `patches/0001-msm-prefer-plane-129.patch`, and update
+`SHA256` / `TARBALL` in `build.sh` if you switch to a tarball of the fork.

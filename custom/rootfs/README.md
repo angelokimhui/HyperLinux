@@ -9,7 +9,7 @@ outside the stage rootfs.
 |---|---|
 | `provision.sh` | Install runtime helpers (`vulkan-tools`, `mesa-utils`, `weston`, `strace`, EGL/GLES/GBM/Vulkan loader libs) and then Denial |
 | `setup-denial.sh` | Add Denial's signed APT repo (key fingerprint pinned), install the `denial` package (pulls `denial-flutter-engine`), install the `90-hyperlinux.conf` output config, and set `DENIAL_SHELL_PROFILE=mobile` in `/etc/denial/session.conf` |
-| `90-hyperlinux.conf` | Disables the unusable msm_drm `Virtual-1`/`Virtual-2` connectors, sets `primary=DSI-1` and `scale=DSI-1,2.5` (480 dpi for 1200 px width → 400×890 logical phone layout). Installed as `/etc/denial/outputs.conf.d/90-hyperlinux.conf` and `/root/.config/denial/outputs.conf` (HyperLinux sessions run as root, so the writable root user config is authoritative) |
+| `90-hyperlinux.conf` | Disables the unusable msm_drm `Virtual-1`/`Virtual-2` connectors, sets `primary=DSI-1` and `scale=DSI-1,2.0` (200% scaling → 600×1335 logical phone layout). Installed as `/etc/denial/outputs.conf.d/90-hyperlinux.conf` and `/root/.config/denial/outputs.conf` (HyperLinux sessions run as root, so the writable root user config is authoritative) |
 | `denial-nested-test.sh` | Diagnostic only: Weston headless + `deniald --wayland`. Fails before takeover because `deniald` needs DRM master; see `docs/backend-status.md` |
 
 Order for a fresh rootfs:

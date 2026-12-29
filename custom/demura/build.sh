@@ -8,6 +8,6 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 CC="${CC:-clang}"
 OUT="$SCRIPT_DIR/bin"
 mkdir -p "$OUT"
-"$CC" -O2 -w -o "$OUT/hyperlinux-demura" "$SCRIPT_DIR/hyperlinux-demura.c" -lpthread
+"$CC" -O2 -w -o "$OUT/hyperlinux-demura" "$SCRIPT_DIR/hyperlinux-demura.c"
 ls -l "$OUT/hyperlinux-demura"
 echo "build.sh: built $OUT/hyperlinux-demura"

@@ -13,7 +13,7 @@ mkdir -p "$OUT"
   "$SCRIPT_DIR/hyperlinux-camera.c" "$SCRIPT_DIR/hostlinks-camera.c" \
   -Wl,-rpath,/system/lib64 \
   -L/system/lib64 -lcamera2ndk -lmediandk -landroid -lbinder_ndk -llog \
-  -lpthread -ldl
+  -ldl
 cat > "$OUT/hyperlinux-camera" <<'EOF'
 #!/system/bin/sh
 # Wrapper: Termux clang adds the Termux lib dir to RUNPATH; use the phone's

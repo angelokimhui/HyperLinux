@@ -59,7 +59,7 @@ jobs:
             -o out/hyperlinux-camera.bin \
             custom/camera/hyperlinux-camera.c custom/camera/hostlinks-camera.c \
             -L"${{ steps.ndk.outputs.sys }}" \
-            -lcamera2ndk -lmediandk -landroid -lbinder_ndk -llog -lpthread -ldl
+            -lcamera2ndk -lmediandk -landroid -lbinder_ndk -llog -ldl
           ls -l out
           sha256sum out/*
 

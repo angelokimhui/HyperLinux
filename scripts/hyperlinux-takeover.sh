@@ -496,7 +496,7 @@ cmd_start() {
   if [ -f "$STAGE/logs/demura.env" ] &&
      { [ "$(tprop init.svc.surfaceflinger)" = running ] ||
        [ "$(tprop init.svc.vendor.qti.hardware.display.composer)" = running ]; }; then
-    rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
+    rm -f "$STAGE/logs/demura.env" "$STAGE/logs/demura.env.meta" 2>/dev/null || true
   fi
   for _pf in "$STAGE/logs/netdbus.pid" "$STAGE/logs/dbus.pid"; do
     if [ -f "$_pf" ]; then
@@ -682,7 +682,7 @@ save_demura_snapshot() {
     return 0
   fi
   mkdir -p "$STAGE/logs" 2>/dev/null || true
-  rm -f "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" 2>/dev/null || true
+  rm -f "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" "$STAGE/logs/demura.env.meta" 2>/dev/null || true
   : > "$STAGE/logs/demura.log" 2>/dev/null || true
   if "$_dbin" --save-calib "$STAGE/logs/calib.bin" --save-hfc "$STAGE/logs/hfc.bin" >>"$STAGE/logs/demura.log" 2>&1; then
     log "demura: captured live calibration/HFC snapshot (before stopping HyperOS)"
@@ -701,17 +701,21 @@ apply_demura() {
     log "demura: no fresh snapshot; skipping apply"
     return 0
   fi
-  if "$_dbin" --apply "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1; then
+  if "$_dbin" --apply "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1 &&
+     [ -s "$STAGE/logs/demura.env.meta" ]; then
     DEMURA_PLANES=$(grep -m1 '^HYPERLINUX_DEMURA_PLANES=' "$STAGE/logs/demura.env" 2>/dev/null | cut -d= -f2-)
+    DEMURA_META="/mnt/host/logs/demura.env.meta"
     [ -n "$DEMURA_PLANES" ] && DEMURA_ACTIVE=1
-    log "demura: calibration/HFC attached before Denial start (hidden planes=${DEMURA_PLANES:-none})"
+    log "demura: calibration/HFC attached before Denial start (hidden planes=${DEMURA_PLANES:-none}, meta ready)"
   else
-    log "demura: apply failed; continuing without demura (see logs/demura.log)"
+    log "demura: apply or runtime metadata failed; cleaning up and continuing without demura (see logs/demura.log)"
+    cleanup_demura
   fi
 }
 
 cleanup_demura() {
   DEMURA_ACTIVE=0
+  DEMURA_META=""
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
   if [ ! -f "$STAGE/logs/demura.env" ]; then
     DEMURA_PLANES=""
@@ -723,7 +727,7 @@ cleanup_demura() {
   if [ "$(tprop init.svc.surfaceflinger)" = running ] ||
      [ "$(tprop init.svc.vendor.qti.hardware.display.composer)" = running ]; then
     log "demura: HyperOS display already running; skipping HFC cleanup"
-    rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
+    rm -f "$STAGE/logs/demura.env" "$STAGE/logs/demura.env.meta" 2>/dev/null || true
     DEMURA_PLANES=""
     return 0
   fi
@@ -745,7 +749,7 @@ cleanup_demura() {
     else
       log "demura: holder $_dpid detached HFC skip planes/framebuffers before HyperOS restart"
     fi
-    rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
+    rm -f "$STAGE/logs/demura.env" "$STAGE/logs/demura.env.meta" 2>/dev/null || true
     DEMURA_PLANES=""
     return 0
   fi
@@ -756,7 +760,7 @@ cleanup_demura() {
       log "demura: cleanup failed; HyperOS display restart will reset planes (see logs/demura.log)"
     fi
   fi
-  rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
+  rm -f "$STAGE/logs/demura.env" "$STAGE/logs/demura.env.meta" 2>/dev/null || true
   DEMURA_PLANES=""
 }
 
@@ -1084,6 +1088,7 @@ start_denial() {
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
+        HYPERLINUX_DEMURA_META="${DEMURA_META:-}" \
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
         DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
@@ -1097,6 +1102,7 @@ start_denial() {
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
+        HYPERLINUX_DEMURA_META="${DEMURA_META:-}" \
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
         DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
@@ -1129,6 +1135,7 @@ start_denial() {
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
+      HYPERLINUX_DEMURA_META="${DEMURA_META:-}" \
       HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
       DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
       DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
@@ -1146,6 +1153,7 @@ start_denial() {
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
+      HYPERLINUX_DEMURA_META="${DEMURA_META:-}" \
       HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
       DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
       DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
@@ -1261,6 +1269,7 @@ cmd_run() {
   DBUS_PID=""
   NETDBUS_PID=""
   DEMURA_PLANES=""
+  DEMURA_META=""
   DEMURA_ACTIVE=0
   DEMURA_RETRY=0
   UI_STOPPED=0

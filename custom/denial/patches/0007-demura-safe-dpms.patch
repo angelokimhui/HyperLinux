@@ -1,0 +1,248 @@
+--- a/compositor/kms/src/kms_state.rs
++++ b/compositor/kms/src/kms_state.rs
+@@ -196,6 +196,178 @@
+     }
+ }
+ 
++static HYPERLINUX_DEMURA_DETACHED: AtomicBool = AtomicBool::new(false);
++
++#[derive(Clone, Debug)]
++struct HyperlinuxDemuraHfc {
++    plane_id: u32,
++    fb_id: u32,
++    src: [u64; 4],
++    crtc: [u64; 4],
++    zpos: u64,
++    alpha: u64,
++    rotation: u64,
++    blend_op: u64,
++    has_multirect: bool,
++    multirect: u64,
++}
++
++#[derive(Clone, Debug, Default)]
++struct HyperlinuxDemuraMeta {
++    hfc: Vec<HyperlinuxDemuraHfc>,
++    calib: Vec<(u32, u64)>,
++}
++
++fn hyperlinux_demura_meta() -> Option<HyperlinuxDemuraMeta> {
++    let path = std::env::var("HYPERLINUX_DEMURA_META").ok()?;
++    if path.trim().is_empty() {
++        return None;
++    }
++    let text = std::fs::read_to_string(&path).ok()?;
++    let mut meta = HyperlinuxDemuraMeta::default();
++    for line in text.lines() {
++        let fields = line.split_whitespace().collect::<Vec<_>>();
++        match fields.first().copied() {
++            Some("HFC") if fields.len() >= 17 => {
++                let mut values = Vec::with_capacity(16);
++                let mut valid = true;
++                for field in &fields[1..17] {
++                    match field.parse::<u64>() {
++                        Ok(value) => values.push(value),
++                        Err(_) => {
++                            valid = false;
++                            break;
++                        }
++                    }
++                }
++                if !valid || values.len() < 16 {
++                    continue;
++                }
++                meta.hfc.push(HyperlinuxDemuraHfc {
++                    plane_id: values[0] as u32,
++                    fb_id: values[1] as u32,
++                    src: [values[2], values[3], values[4], values[5]],
++                    crtc: [values[6], values[7], values[8], values[9]],
++                    zpos: values[10],
++                    alpha: values[11],
++                    rotation: values[12],
++                    blend_op: values[13],
++                    has_multirect: values[14] != 0,
++                    multirect: values[15],
++                });
++            }
++            Some("CALIB") if fields.len() >= 3 => {
++                if let (Ok(property_id), Ok(value)) =
++                    (fields[1].parse::<u32>(), fields[2].parse::<u64>())
++                {
++                    meta.calib.push((property_id, value));
++                }
++            }
++            _ => {}
++        }
++    }
++    (!meta.hfc.is_empty()).then_some(meta)
++}
++
++fn hyperlinux_demura_add_property(
++    drm: &impl ControlDevice,
++    request: &mut AtomicModeReq,
++    plane: plane::Handle,
++    name: &str,
++    value: u64,
++) -> Result<(), Box<dyn Error>> {
++    if let Some(property) = optional_named_property(drm, plane, name)? {
++        request.add_raw_property(plane.into(), property, value);
++    }
++    Ok(())
++}
++
++fn hyperlinux_detach_demura(drm: &impl ControlDevice) -> Result<bool, Box<dyn Error>> {
++    if HYPERLINUX_DEMURA_DETACHED.load(Ordering::Acquire) {
++        return Ok(true);
++    }
++    let Some(meta) = hyperlinux_demura_meta() else {
++        return Ok(false);
++    };
++    let mut request = AtomicModeReq::new();
++    for hfc in &meta.hfc {
++        let Some(plane) = from_u32::<plane::Handle>(hfc.plane_id) else {
++            return Err("invalid demura HFC plane id".into());
++        };
++        let framebuffer = named_property(drm, plane, "FB_ID")?;
++        let crtc = named_property(drm, plane, "CRTC_ID")?;
++        request.add_raw_property(plane.into(), framebuffer, 0);
++        request.add_raw_property(plane.into(), crtc, 0);
++    }
++    drm.atomic_commit(AtomicCommitFlags::TEST_ONLY, request.clone())?;
++    drm.atomic_commit(AtomicCommitFlags::empty(), request)?;
++    HYPERLINUX_DEMURA_DETACHED.store(true, Ordering::Release);
++    info!(
++        planes = meta.hfc.len(),
++        "HyperLinux: detached demura HFC planes before CRTC clear"
++    );
++    Ok(true)
++}
++
++fn hyperlinux_reattach_demura(
++    drm: &impl ControlDevice,
++    crtc_handle: crtc::Handle,
++) -> Result<bool, Box<dyn Error>> {
++    let Some(meta) = hyperlinux_demura_meta() else {
++        return Ok(false);
++    };
++    let mut request = AtomicModeReq::new();
++    for hfc in &meta.hfc {
++        let Some(plane) = from_u32::<plane::Handle>(hfc.plane_id) else {
++            return Err("invalid demura HFC plane id".into());
++        };
++        let framebuffer = named_property(drm, plane, "FB_ID")?;
++        let crtc_property = named_property(drm, plane, "CRTC_ID")?;
++        request.add_raw_property(plane.into(), framebuffer, u64::from(hfc.fb_id));
++        request.add_raw_property(
++            plane.into(),
++            crtc_property,
++            u64::from(u32::from(crtc_handle)),
++        );
++        hyperlinux_demura_add_property(drm, &mut request, plane, "SRC_X", hfc.src[0])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "SRC_Y", hfc.src[1])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "SRC_W", hfc.src[2])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "SRC_H", hfc.src[3])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "CRTC_X", hfc.crtc[0])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "CRTC_Y", hfc.crtc[1])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "CRTC_W", hfc.crtc[2])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "CRTC_H", hfc.crtc[3])?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "zpos", hfc.zpos)?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "alpha", hfc.alpha)?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "rotation", hfc.rotation)?;
++        hyperlinux_demura_add_property(drm, &mut request, plane, "blend_op", hfc.blend_op)?;
++        if hfc.has_multirect {
++            hyperlinux_demura_add_property(
++                drm,
++                &mut request,
++                plane,
++                "multirect_mode",
++                hfc.multirect,
++            )?;
++        }
++    }
++    for &(property_id, value) in &meta.calib {
++        let Some(property) = from_u32::<property::Handle>(property_id) else {
++            return Err("invalid demura calibration property id".into());
++        };
++        request.add_raw_property(crtc_handle.into(), property, value);
++    }
++    drm.atomic_commit(AtomicCommitFlags::TEST_ONLY, request.clone())?;
++    drm.atomic_commit(AtomicCommitFlags::empty(), request)?;
++    HYPERLINUX_DEMURA_DETACHED.store(false, Ordering::Release);
++    info!(
++        planes = meta.hfc.len(),
++        calib_props = meta.calib.len(),
++        "HyperLinux: reattached demura HFC planes and calibration after DPMS wake"
++    );
++    Ok(true)
++}
++
+ impl Scanout {
+     /// Whether every overlay plane claimed so far takes `IN_FENCE_FD`: false
+     /// until a direct frame claimed the first one.
+@@ -213,7 +385,31 @@
+     /// shell off a lit screen, and a panel that keeps its last picture (the
+     /// always-on display) keeps the frame without it.
+     pub fn power_off(&self) -> Result<(), DrmError> {
+-        self.surface.clear()?;
++        let detached_demura = match hyperlinux_detach_demura(self.surface.device_fd()) {
++            Ok(detached) => detached,
++            Err(error) => {
++                warn!(
++                    output = %self.output.name,
++                    %error,
++                    "HyperLinux: could not detach demura HFC planes; refusing CRTC clear"
++                );
++                return Err(DrmError::TestFailed(self.surface.crtc()));
++            }
++        };
++        if let Err(error) = self.surface.clear() {
++            if detached_demura {
++                if let Err(reattach_error) =
++                    hyperlinux_reattach_demura(self.surface.device_fd(), self.surface.crtc())
++                {
++                    warn!(
++                        output = %self.output.name,
++                        %reattach_error,
++                        "HyperLinux: could not reattach demura after failed CRTC clear"
++                    );
++                }
++            }
++            return Err(error);
++        }
+         for overlay in &self.overlays {
+             if let Some(overlay) = overlay.get().filter(|overlay| overlay.on.get()) {
+                 // The output is off either way; a plane still on is turned off
+@@ -228,6 +424,17 @@
+                 }
+             }
+         }
++        Ok(())
++    }
++
++    /// HyperLinux: after a DPMS wake commit re-enables the CRTC, reattach the
++    /// demura HFC skip planes and calibration CRTC properties that were
++    /// detached before the CRTC clear.
++    pub fn reattach_demura_if_detached(&self) -> Result<(), Box<dyn Error>> {
++        if !HYPERLINUX_DEMURA_DETACHED.load(Ordering::Acquire) {
++            return Ok(());
++        }
++        hyperlinux_reattach_demura(self.surface.device_fd(), self.surface.crtc())?;
+         Ok(())
+     }
+ }
+--- a/compositor/src/bin/deniald/output_scheduler.rs
++++ b/compositor/src/bin/deniald/output_scheduler.rs
+@@ -3783,6 +3783,13 @@
+                     .frames
+                     .acknowledge_submission(commit, submitted_at, true)?;
+                 debug_assert_eq!(submitted_frame, frame_index);
++                if let Err(error) = scanout.reattach_demura_if_detached() {
++                    warn!(
++                        output = scanout.output.name,
++                        %error,
++                        "HyperLinux: demura reattach after DPMS wake failed"
++                    );
++                }
+                 pipeline.wake_modeset = None;
+                 pipeline.latch_lead.reset();
+                 // Smithay's commit set the user's mode.

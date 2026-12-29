@@ -26,6 +26,13 @@ relay code (MIT, same author) for HyperLinux:
   `release_inherited_planes`, overlays and plane-color never reset or reuse
   the HFC planes. Denial's primary-plane commits then leave the HFC planes and
   CRTC calibration properties attached.
+- `--apply` also writes `DEMURA.env.meta` with the HFC plane properties/fb
+  and CRTC calibration property IDs/values. The supervisor exposes it to
+  Denial as `HYPERLINUX_DEMURA_META`; Denial's patch `0007-demura-safe-dpms`
+  detaches the HFC planes before a DPMS CRTC clear (preventing the SDE kernel
+  panic seen with skip-blend planes left attached) and reattaches them with
+  the calibration properties after the wake frame. Missing metadata aborts
+  the demura attach and cleans up rather than running unsafe.
 - `hyperlinux-demura --cleanup DEMURA.env` runs after Denial stops and before
   HyperOS display services restart: it detaches the HFC skip planes and the
   held primary plane and removes the HFC/black framebuffers so nothing stale

@@ -27,6 +27,15 @@ binary cannot start on the Xiaomi 15 stock kernel without one small patch:
   devices as initialized), and this env var is the fallback if udev discovery
   still misses devices.
 
+- **`patches/0007-demura-safe-dpms.patch`** — when
+  `HYPERLINUX_DEMURA_META` points at the demura helper's runtime metadata,
+  Denial detaches the HFC skip-blending planes (and lets their disable path
+  clear the demura colour features) before `power_off()` clears the CRTC, and
+  reattaches the HFC planes plus the calibration CRTC properties immediately
+  after the wake frame re-enables the CRTC. This fixes the Xiaomi 15 SDE kernel
+  panic observed when turning the panel off with demura attached, without
+  disabling screen-off/DPMS. Without demura metadata the path is untouched.
+
 No other Denial changes are needed. The Flutter shell bundle and
 `libflutter_engine.so` come from the signed `denial` /
 `denial-flutter-engine` packages; only `/usr/bin/deniald` is rebuilt. The

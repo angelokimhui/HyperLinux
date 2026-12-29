@@ -3093,6 +3093,43 @@ static void demura_hold_child(Kms* k, const char* env_path) {
   _exit(0);
 }
 
+// Write the runtime metadata Denial needs to detach the HFC planes before a
+// DPMS CRTC clear and reattach them (with the calibration CRTC properties) on
+// wake. The kernel panics if the CRTC is disabled while skip-blend planes stay
+// attached on the Xiaomi 15, so this is not optional when demura is active.
+static int demura_write_meta(const char* env_path, Kms* k) {
+  if (!env_path || !env_path[0]) return 0;
+  char path[640];
+  snprintf(path, sizeof path, "%s.meta", env_path);
+  FILE* f = fopen(path, "w");
+  if (!f) {
+    fprintf(stderr, "demura: cannot write metadata %s: %s\n", path, strerror(errno));
+    return 1;
+  }
+  fprintf(f, "# HyperLinux demura runtime metadata v1\n");
+  for (int i = 0; i < g_hfc.nplanes; i++) {
+    HfcPlane* hp = &g_hfc.planes[i];
+    fprintf(f, "HFC %u %u %llu %llu %llu %llu %u %u %u %u %llu %llu %llu %llu %d %llu\n",
+            hp->plane_id, k->hfc_fb.fb_id,
+            (unsigned long long)hp->src_x, (unsigned long long)hp->src_y,
+            (unsigned long long)hp->src_w, (unsigned long long)hp->src_h,
+            hp->dst_x, hp->dst_y, hp->dst_w, hp->dst_h,
+            (unsigned long long)hp->zpos, (unsigned long long)hp->alpha,
+            (unsigned long long)hp->rotation, (unsigned long long)hp->blend_op,
+            hp->has_multirect ? 1 : 0, (unsigned long long)hp->multirect_mode);
+  }
+  for (int i = 0; i < k->nsaved_cp; i++) {
+    fprintf(f, "CALIB %u %llu\n", k->saved_cp[i].id, (unsigned long long)k->saved_cp[i].val);
+  }
+  if (fclose(f) != 0) {
+    fprintf(stderr, "demura: metadata write failed %s: %s\n", path, strerror(errno));
+    return 1;
+  }
+  fprintf(stderr, "demura: runtime metadata saved to %s (%d HFC planes, %d calib props)\n",
+          path, g_hfc.nplanes, k->nsaved_cp);
+  return 0;
+}
+
 // Pre-attach panel calibration (demura CRTC properties) and the demura HFC
 // skip-blending planes before Denial takes DRM master. Denial later hides these
 // plane IDs (HYPERLINUX_DEMURA_PLANES) and keeps its primary-plane commits
@@ -3235,6 +3272,9 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
       if (g_demura_primary_id) fprintf(f, "HYPERLINUX_DEMURA_PRIMARY_PLANE=%u\n", g_demura_primary_id);
       fclose(f);
       rename(tmp, env_path);
+      if (demura_write_meta(env_path, &k) != 0) {
+        fprintf(stderr, "demura: metadata write failed; Denial cannot safely DPMS off with demura\n");
+      }
     }
   }
   fprintf(stderr, "demura: holder pid=%ld keeps HFC fb=%u alive for this session\n",

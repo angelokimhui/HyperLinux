@@ -859,7 +859,9 @@ pre_denial_dpms() {
     return 0
   fi
   log "display: pre-DPMS powering off DSI-1 connector $_cid before Denial starts"
-  if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm_drm -w "$_cid:DPMS:3"       >"$STAGE/logs/pre-dpms.log" 2>&1; then
+  if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm_drm -w "$_cid:DPMS:3" \
+      >"$STAGE/logs/pre-dpms.log" 2>&1 &&
+     ! grep -aqE 'failed to set|not found|No such|cannot' "$STAGE/logs/pre-dpms.log"; then
     log "display: pre-DPMS off accepted (panel dark until Denial powers on)"
   else
     log "display: pre-DPMS modetest off failed (see logs/pre-dpms.log)"

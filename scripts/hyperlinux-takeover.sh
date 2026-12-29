@@ -639,7 +639,7 @@ cycle_display_power() {
     log "display: wlopm power-off failed; skipping DPMS cycle"
     return 0
   fi
-  sleep 0.4
+  sleep 0.5
   if ! chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
       XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY="$_wn" \
       /usr/bin/wlopm --on DSI-1 >/dev/null 2>&1; then

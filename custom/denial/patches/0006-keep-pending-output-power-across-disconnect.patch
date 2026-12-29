@@ -1,0 +1,17 @@
+diff --git a/compositor/src/bin/deniald/wayland_frontend/output_power.rs b/compositor/src/bin/deniald/wayland_frontend/output_power.rs
+index 47c12c3..f8c561b 100644
+--- a/compositor/src/bin/deniald/wayland_frontend/output_power.rs
++++ b/compositor/src/bin/deniald/wayland_frontend/output_power.rs
+@@ -94,7 +94,11 @@ impl WaylandFrontend {
+             .is_some_and(|current| current.id() == resource.id());
+         if owns_control {
+             self.output_power.controllers.remove(&output);
+-            self.output_power.pending.remove(&output);
++            // HyperLinux: keep a pending set_mode request when its client
++            // disconnects. One-shot tools such as wlopm send --off/--on and
++            // exit immediately; dropping pending here made the request vanish
++            // before the KMS loop consumed it, so wlopm appeared to succeed
++            // without ever powering the output off.
+         }
+     }
+ 

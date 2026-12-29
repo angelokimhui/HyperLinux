@@ -142,21 +142,31 @@ freeze_telephony() {
   _tf="$STAGE/logs/telephony.frozen"
   rm -f "$_tf" 2>/dev/null || true
   _frozen=""
-  for _tp in $(pidof com.android.phone 2>/dev/null); do
-    case "$_tp" in ''|*[!0-9]*) continue ;; esac
-    if [ -r "/proc/$_tp/cmdline" ] &&
-       tr '\0' ' ' < "/proc/$_tp/cmdline" 2>/dev/null | grep -q 'com.android.phone'; then
-      if kill -STOP "$_tp" 2>/dev/null; then
-        printf '%s\n' "$_tp" >> "$_tf" 2>/dev/null || true
-        _frozen="${_frozen:+$_frozen }$_tp"
+  # Move the telephony app processes out of the app/zygote cgroups before
+  # stopping zygote: init SIGKILLs every process in /system and /apps on
+  # ctl.stop zygote (observed in dmesg for com.android.phone/com.qti.phone),
+  # which would otherwise tear down the modem data call. The supervisor uses
+  # the same root-cgroup move to survive.
+  for _tn in com.android.phone com.qti.phone; do
+    for _tp in $(pidof "$_tn" 2>/dev/null); do
+      case "$_tp" in ''|*[!0-9]*) continue ;; esac
+      if [ -r "/proc/$_tp/cmdline" ] &&
+         tr '\0' ' ' < "/proc/$_tp/cmdline" 2>/dev/null | grep -q "$_tn"; then
+        if [ -w /sys/fs/cgroup/cgroup.procs ]; then
+          echo "$_tp" > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+        fi
+        if kill -STOP "$_tp" 2>/dev/null; then
+          printf '%s\n' "$_tp" >> "$_tf" 2>/dev/null || true
+          _frozen="${_frozen:+$_frozen }$_tp($_tn)"
+        fi
       fi
-    fi
+    done
   done
   if [ -n "$_frozen" ]; then
     chmod 600 "$_tf" 2>/dev/null || true
-    log "telephony: froze com.android.phone ($_frozen) to preserve cellular PDN"
+    log "telephony: moved to root cgroup and froze $_frozen to preserve cellular PDN"
   else
-    log "telephony: no com.android.phone process to freeze"
+    log "telephony: no phone/qti.phone process to freeze"
   fi
 }
 
@@ -1200,6 +1210,14 @@ cmd_run() {
       sleep 0.5
     fi
     log "zygote=$(tprop init.svc.zygote) system_server=$(pidof system_server 2>/dev/null || echo none)"
+    if [ -f "$STAGE/logs/telephony.frozen" ]; then
+      _alive=""
+      while IFS= read -r _tp; do
+        case "$_tp" in ''|*[!0-9]*) continue ;; esac
+        if kill -0 "$_tp" 2>/dev/null; then _alive="${_alive:+$_alive }$_tp"; fi
+      done < "$STAGE/logs/telephony.frozen"
+      log "telephony: frozen PIDs alive after framework stop: ${_alive:-none}"
+    fi
   fi
   UI_STOPPED=1
 

@@ -44,6 +44,7 @@
 #   HYPERLINUX_NETDBUS=0            Disable chroot system D-Bus Wi-Fi/SIM status bridge for Denial (default 1)
 #   HYPERLINUX_KEEP_FRAMEWORK=1       Experimental: keep zygote/system_server/wpa alive (cellular+Wi-Fi data path), stop only display owners
 #   HYPERLINUX_FREEZE_TELEPHONY=1     Experimental: SIGSTOP com.android.phone before stopping framework so it cannot tear down the cellular PDN
+#   HYPERLINUX_FREEZE_FRAMEWORK=1     Experimental: SIGSTOP system_server + phone processes (keeps cellular PDN and avoids SF-death crash), stop only display owners
 set -u
 
 VERSION="0.1.0"
@@ -179,6 +180,48 @@ release_telephony() {
   done < "$_tf"
   rm -f "$_tf" 2>/dev/null || true
   log "telephony: released frozen com.android.phone"
+  return 0
+}
+
+# Experimental: keep the Android framework process alive but SIGSTOPped, so the
+# telephony data call / modem PDN stays active and system_server cannot crash on
+# SurfaceFlinger death (DEAD_OBJECT in WindowManager transitions). init does
+# not kill apps because zygote is not stopped; hang-kick keeps Monitor_Hang
+# alive while system_server's heartbeat is frozen. On return the frozen
+# processes are killed and the framework restarted cleanly.
+freeze_framework() {
+  _ff="$STAGE/logs/framework.frozen"
+  rm -f "$_ff" 2>/dev/null || true
+  _frz=""
+  for _fn in system_server com.android.phone com.qti.phone; do
+    for _fp in $(pidof "$_fn" 2>/dev/null); do
+      case "$_fp" in ''|*[!0-9]*) continue ;; esac
+      if [ -r "/proc/$_fp/cmdline" ] &&
+         tr '\0' ' ' < "/proc/$_fp/cmdline" 2>/dev/null | grep -q "$_fn"; then
+        if kill -STOP "$_fp" 2>/dev/null; then
+          printf '%s\n' "$_fp" >> "$_ff" 2>/dev/null || true
+          _frz="${_frz:+$_frz }$_fp($_fn)"
+        fi
+      fi
+    done
+  done
+  if [ -n "$_frz" ]; then
+    chmod 600 "$_ff" 2>/dev/null || true
+    log "framework: froze $_frz to preserve cellular PDN"
+  else
+    log "framework: no system_server/phone process to freeze"
+  fi
+}
+
+release_framework_frozen() {
+  _ff="$STAGE/logs/framework.frozen"
+  [ -f "$_ff" ] || return 0
+  while IFS= read -r _fp; do
+    case "$_fp" in ''|*[!0-9]*) continue ;; esac
+    kill -KILL "$_fp" 2>/dev/null || true
+  done < "$_ff"
+  rm -f "$_ff" 2>/dev/null || true
+  log "framework: released frozen system_server/phone processes"
   return 0
 }
 
@@ -481,6 +524,7 @@ cmd_start() {
     HYPERLINUX_NETDBUS="${HYPERLINUX_NETDBUS:-1}" \
     HYPERLINUX_KEEP_FRAMEWORK="${HYPERLINUX_KEEP_FRAMEWORK:-0}" \
     HYPERLINUX_FREEZE_TELEPHONY="${HYPERLINUX_FREEZE_TELEPHONY:-0}" \
+    HYPERLINUX_FREEZE_FRAMEWORK="${HYPERLINUX_FREEZE_FRAMEWORK:-0}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -1116,8 +1160,8 @@ restore_hyperos() {
   cleanup_network
   umount_rootfs
   release_telephony
-  if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ] && pidof_ok system_server; then
-    log "stopping retained HyperOS framework before clean display/framework restart"
+  if { [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ] || [ "${FRAMEWORK_FROZEN:-0}" = 1 ]; } && pidof_ok system_server; then
+    log "stopping retained/frozen HyperOS framework before clean display/framework restart"
     setprop ctl.stop zygote 2>/dev/null || true
     _i=0
     while [ "$_i" -lt 50 ] && pidof_ok system_server; do
@@ -1129,6 +1173,9 @@ restore_hyperos() {
       sleep 0.5
     fi
     setprop ctl.stop surfaceflinger 2>/dev/null || true
+    release_framework_frozen
+  else
+    release_framework_frozen
   fi
   if [ "${UI_STOPPED:-0}" = 1 ]; then
     if start_hyperos_ui; then
@@ -1173,6 +1220,7 @@ cmd_run() {
   UI_STOPPED=0
   RESTORING=0
   KEEP_SS_PID=""
+  FRAMEWORK_FROZEN=0
   log "takeover supervisor $VERSION starting (pid $$, stage $STAGE, mode=${HYPERLINUX_MODE:-denial})"
   rm -f "$RETURN_FILE" "$OK_FILE" "$STAGE/logs/session.pid" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true
   echo $$ > "$PID_FILE"
@@ -1211,6 +1259,11 @@ cmd_run() {
     log "keeping HyperOS framework alive (network/telephony path stays up); stopping display owners only"
     set -- $(pidof system_server 2>/dev/null)
     KEEP_SS_PID="${1:-}"
+  elif [ "${HYPERLINUX_FREEZE_FRAMEWORK:-0}" = 1 ]; then
+    pause_wpa_supplicant
+    freeze_framework
+    log "freezing HyperOS framework (system_server+phone) and stopping display owners (SurfaceFlinger, composer)"
+    FRAMEWORK_FROZEN=1
   else
     pause_wpa_supplicant
     if [ "${HYPERLINUX_FREEZE_TELEPHONY:-0}" = 1 ]; then
@@ -1260,6 +1313,14 @@ cmd_run() {
   done
   sleep 0.5
   log "surfaceflinger=$(tprop init.svc.surfaceflinger) composer=$(tprop init.svc.vendor.qti.hardware.display.composer)"
+  if [ "$FRAMEWORK_FROZEN" = 1 ] && [ -f "$STAGE/logs/framework.frozen" ]; then
+    _alive=""
+    while IFS= read -r _fp; do
+      case "$_fp" in ''|*[!0-9]*) continue ;; esac
+      if kill -0 "$_fp" 2>/dev/null; then _alive="${_alive:+$_alive }$_fp"; fi
+    done < "$STAGE/logs/framework.frozen"
+    log "framework: frozen PIDs alive after display stop: ${_alive:-none}"
+  fi
 
   apply_demura
   mount_rootfs

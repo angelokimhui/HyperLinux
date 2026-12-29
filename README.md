@@ -41,6 +41,9 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 | [`docs/architecture.md`](docs/architecture.md) | Takeover flow, session layout, display/KMS, GPU, networking, safety rules |
 | [`docs/base-rootfs.md`](docs/base-rootfs.md) | Debian 13 arm64 rootfs + Denial WM package plan |
 | [`scripts/probe-device.sh`](scripts/probe-device.sh) | Read-only device capability probe (kgsl, DRM, namespaces, root) |
+| [`scripts/hyperlinux-ctl.sh`](scripts/hyperlinux-ctl.sh) | Root control script bundled into the app (`info`, `check`, `switch`, `return`) |
+| [`docs/backend-status.md`](docs/backend-status.md) | Pre-takeover backend bring-up results on the Xiaomi 15 |
+| [`app/`](app) | Standalone Android app project (no external UI libraries) |
 
 ## Roadmap
 

@@ -43,6 +43,16 @@ seen as `/mnt/host/custom` inside the chroot).
   still pending.
 - `--software-rendering` uses `kms_swrast` over `softpipe` (verified: `GL Renderer: "softpipe"`).
 
+## Off-device builds
+
+Do not compile large components on the phone when it is hot/charging slowly:
+`.github/workflows/custom-build.yml` builds the patched `deniald` in a Debian 13
+arm64 container on an ARM64 GitHub Actions runner (`workflow_dispatch` or
+changes under `custom/denial/`) and uploads the `deniald-hyperlinux-aarch64`
+artifact. The small Android helper binaries in `custom/return-chord/bin/` and
+`custom/camera/bin/` are checked in; rebuild them with their `build.sh`
+scripts (Termux clang/NDK) only when their sources change.
+
 ## Related runtime scripts (not in `custom/`)
 
 - `scripts/hyperlinux-takeover.sh` — guarded takeover/return supervisor; sets

@@ -39,6 +39,7 @@
 #   HYPERLINUX_XWAYLAND=1            Start Xwayland for X11 apps (default 0 while isolating stability; Wayland apps work without it)
 #   HYPERLINUX_DPMS_CYCLE=1          Run startup wlopm DPMS off/on band fix (default 0 until validated)
 #   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
+#   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
 set -u
 
 VERSION="0.1.0"
@@ -692,6 +693,10 @@ start_camera_bridge() {
 cycle_display_power() {
   [ "${HYPERLINUX_DPMS_CYCLE:-0}" = 1 ] || return 0
   [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || return 0
+  if [ "${DEMURA_ACTIVE:-0}" = 1 ]; then
+    log "display: demura active; skipping startup DPMS cycle (validate separately)"
+    return 0
+  fi
   [ -x "$R/usr/bin/wlopm" ] || { log "display: wlopm missing; skipping startup DPMS cycle"; return 0; }
   _w=""
   _i=0
@@ -1001,10 +1006,29 @@ cmd_run() {
   cycle_display_power
 
   _session_start=$(date +%s 2>/dev/null || echo 0)
+  _health_fail=0
+  _health_last=0
   while :; do
     if [ -f "$RETURN_FILE" ]; then
       log "return requested"
       break
+    fi
+    if [ "${HYPERLINUX_MODE:-denial}" = "denial" ] && [ "${HYPERLINUX_HEALTH_CHECK:-1}" = 1 ]; then
+      _now=$(date +%s 2>/dev/null || echo 0)
+      if [ "$_now" -gt 0 ] && [ "$_session_start" -gt 0 ] &&
+         [ $((_now - _session_start)) -ge 10 ] && [ $((_now - _health_last)) -ge 5 ]; then
+        _health_last=$_now
+        if timeout 2 chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root              XDG_RUNTIME_DIR=/run/user/0 /usr/bin/denialctl --json status >/dev/null 2>&1; then
+          _health_fail=0
+        else
+          _health_fail=$((_health_fail + 1))
+          log "health: deniald control socket check failed ($_health_fail/3)"
+          if [ "$_health_fail" -ge 3 ]; then
+            log "health: deniald unresponsive; returning to HyperOS"
+            break
+          fi
+        fi
+      fi
     fi
     if ! kill -0 "$SESSION_PID" 2>/dev/null; then
       wait "$SESSION_PID" 2>/dev/null

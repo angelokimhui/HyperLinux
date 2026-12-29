@@ -40,6 +40,7 @@
 #   HYPERLINUX_DPMS_CYCLE=1          Run startup wlopm DPMS off/on band fix (default 0 until validated)
 #   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
 #   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
+#   HYPERLINUX_HANKKICK=0           Disable kernel hang_detect heartbeat helper during session (default 1)
 set -u
 
 VERSION="0.1.0"
@@ -215,6 +216,8 @@ OK_FILE="$STAGE/logs/display_ok"
 LOG_FILE="$STAGE/logs/takeover.log"
 DENIAL_LOG="$STAGE/logs/denial.log"
 NETWORK_BIN="$STAGE/custom/network/bin/hyperlinux-network"
+HANGKICK_BIN="$STAGE/custom/hang-kick/bin/hyperlinux-hang-kick"
+HANGKICK_PID=""
 SYNC_PID=""
 
 start_log_sync() {
@@ -236,6 +239,27 @@ stop_log_sync() {
     SYNC_PID=""
   fi
   rm -f "$STAGE/logs/sync.pid" 2>/dev/null || true
+}
+
+start_hangkick() {
+  [ "${HYPERLINUX_HANKKICK:-1}" = 1 ] || return 0
+  if [ ! -x "$HANGKICK_BIN" ]; then
+    log "hangkick: warning: helper missing at $HANGKICK_BIN (hang_detect may reboot after ~120s)"
+    return 0
+  fi
+  "$HANGKICK_BIN" >"$STAGE/logs/hangkick.log" 2>&1 &
+  HANGKICK_PID=$!
+  printf '%s\n' "$HANGKICK_PID" > "$STAGE/logs/hangkick.pid" 2>/dev/null || true
+  log "hangkick: started pid=$HANGKICK_PID (kicking /dev/Monitor_Hang every 20s)"
+}
+
+stop_hangkick() {
+  if [ -n "${HANGKICK_PID:-}" ]; then
+    kill -TERM "$HANGKICK_PID" 2>/dev/null || true
+    wait "$HANGKICK_PID" 2>/dev/null || true
+    HANGKICK_PID=""
+  fi
+  rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
 }
 COOLDOWN_FILE="$STAGE/markers/last-return"
 
@@ -311,6 +335,11 @@ cmd_start() {
   # Remove any private route rule/table left by a crashed session before
   # touching anything, so HyperOS traffic is never policed by a stale table.
   cleanup_network
+  if [ -f "$STAGE/logs/hangkick.pid" ]; then
+    _hk=$(tr -d ' \t\r\n' < "$STAGE/logs/hangkick.pid" 2>/dev/null || true)
+    case "$_hk" in ''|*[!0-9]*) ;; *) kill "$_hk" 2>/dev/null || true ;; esac
+    rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
+  fi
 
   _cooldown_s=180
   if [ "${HYPERLINUX_ALLOW_RAPID_SWITCH:-0}" != "1" ] && [ -r "$COOLDOWN_FILE" ]; then
@@ -342,6 +371,7 @@ cmd_start() {
     HYPERLINUX_DEMURA="${HYPERLINUX_DEMURA:-0}" \
     HYPERLINUX_DPMS_CYCLE="${HYPERLINUX_DPMS_CYCLE:-0}" \
     HYPERLINUX_NETWORK="${HYPERLINUX_NETWORK:-1}" \
+    HYPERLINUX_HANKKICK="${HYPERLINUX_HANKKICK:-1}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -905,6 +935,7 @@ restore_hyperos() {
       echo b > /proc/sysrq-trigger 2>/dev/null || true
     fi
   fi
+  stop_hangkick
   rm -f "$SESSION_FILE" "$PID_FILE" "$RETURN_FILE" "$OK_FILE" 2>/dev/null || true
   _now=$(date +%s 2>/dev/null || echo 0)
   printf '%s\n' "$_now" > "$COOLDOWN_FILE" 2>/dev/null || true
@@ -925,6 +956,7 @@ cmd_run() {
   CHORD_PID=""
   CHORD_RESTARTS=0
   CAMERA_PID=""
+  HANGKICK_PID=""
   DEMURA_PLANES=""
   DEMURA_ACTIVE=0
   DEMURA_RETRY=0
@@ -956,6 +988,7 @@ cmd_run() {
 
   log_network_state "before-takeover"
   prepare_network
+  start_hangkick
   save_demura_snapshot
   # Arm the return chord before stopping anything so it is live immediately.
   start_return_chord
@@ -1080,6 +1113,11 @@ recover_hyperos_ui() {
     _sp=$(tr -d ' \t\r\n' < "$STAGE/logs/sync.pid" 2>/dev/null || true)
     case "$_sp" in ''|*[!0-9]*) ;; *) kill "$_sp" 2>/dev/null || true ;; esac
     rm -f "$STAGE/logs/sync.pid" 2>/dev/null || true
+  fi
+  if [ -f "$STAGE/logs/hangkick.pid" ]; then
+    _hk=$(tr -d ' \t\r\n' < "$STAGE/logs/hangkick.pid" 2>/dev/null || true)
+    case "$_hk" in ''|*[!0-9]*) ;; *) kill "$_hk" 2>/dev/null || true ;; esac
+    rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
   fi
   echo hyperlinux-takeover > /sys/power/wake_unlock 2>/dev/null || true
   rm -f "$RETURN_FILE" "$OK_FILE" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true

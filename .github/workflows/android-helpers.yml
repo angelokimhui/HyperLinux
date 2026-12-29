@@ -7,6 +7,7 @@ on:
     paths:
       - 'custom/demura/**'
       - 'custom/network/**'
+      - 'custom/hang-kick/**'
       - 'custom/return-chord/return-chord.c'
       - 'custom/return-chord/build.sh'
       - 'custom/camera/**'
@@ -44,6 +45,13 @@ jobs:
           mkdir -p out
           CC="${{ steps.ndk.outputs.cc }}" bash custom/demura/build.sh
           cp custom/demura/bin/hyperlinux-demura out/
+
+      - name: Build hang_detect kick helper
+        run: |
+          set -eu
+          mkdir -p out
+          CC="${{ steps.ndk.outputs.cc }}" bash custom/hang-kick/build.sh
+          cp custom/hang-kick/bin/hyperlinux-hang-kick out/
 
       - name: Build network helper
         run: |

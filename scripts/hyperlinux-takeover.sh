@@ -43,6 +43,7 @@
 #   HYPERLINUX_HANKKICK=0           Disable kernel hang_detect heartbeat helper during session (default 1)
 #   HYPERLINUX_NETDBUS=0            Disable chroot system D-Bus Wi-Fi/SIM status bridge for Denial (default 1)
 #   HYPERLINUX_KEEP_FRAMEWORK=1       Experimental: keep zygote/system_server/wpa alive (cellular+Wi-Fi data path), stop only display owners
+#   HYPERLINUX_FREEZE_TELEPHONY=1     Experimental: SIGSTOP com.android.phone before stopping framework so it cannot tear down the cellular PDN
 set -u
 
 VERSION="0.1.0"
@@ -130,6 +131,44 @@ release_wpa_supplicant() {
   done < "$_wf"
   rm -f "$_wf" 2>/dev/null || true
   [ "$_released" = 1 ] && log "wifi: released paused wpa_supplicant"
+  return 0
+}
+
+# Experimental: freeze the Android telephony app process so system_server's
+# death cannot tear down the modem data call (PDN). The RIL/vendor daemons and
+# netd stay running; only the Java phone process that owns DataConnection is
+# stopped. It is killed on return before HyperOS restarts cleanly.
+freeze_telephony() {
+  _tf="$STAGE/logs/telephony.frozen"
+  rm -f "$_tf" 2>/dev/null || true
+  _frozen=""
+  for _tp in $(pidof com.android.phone 2>/dev/null); do
+    case "$_tp" in ''|*[!0-9]*) continue ;; esac
+    if [ -r "/proc/$_tp/cmdline" ] &&
+       tr '\0' ' ' < "/proc/$_tp/cmdline" 2>/dev/null | grep -q 'com.android.phone'; then
+      if kill -STOP "$_tp" 2>/dev/null; then
+        printf '%s\n' "$_tp" >> "$_tf" 2>/dev/null || true
+        _frozen="${_frozen:+$_frozen }$_tp"
+      fi
+    fi
+  done
+  if [ -n "$_frozen" ]; then
+    chmod 600 "$_tf" 2>/dev/null || true
+    log "telephony: froze com.android.phone ($_frozen) to preserve cellular PDN"
+  else
+    log "telephony: no com.android.phone process to freeze"
+  fi
+}
+
+release_telephony() {
+  _tf="$STAGE/logs/telephony.frozen"
+  [ -f "$_tf" ] || return 0
+  while IFS= read -r _tp; do
+    case "$_tp" in ''|*[!0-9]*) continue ;; esac
+    kill -KILL "$_tp" 2>/dev/null || true
+  done < "$_tf"
+  rm -f "$_tf" 2>/dev/null || true
+  log "telephony: released frozen com.android.phone"
   return 0
 }
 
@@ -431,6 +470,7 @@ cmd_start() {
     HYPERLINUX_HANKKICK="${HYPERLINUX_HANKKICK:-1}" \
     HYPERLINUX_NETDBUS="${HYPERLINUX_NETDBUS:-1}" \
     HYPERLINUX_KEEP_FRAMEWORK="${HYPERLINUX_KEEP_FRAMEWORK:-0}" \
+    HYPERLINUX_FREEZE_TELEPHONY="${HYPERLINUX_FREEZE_TELEPHONY:-0}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -1041,6 +1081,7 @@ restore_hyperos() {
   cleanup_demura
   cleanup_network
   umount_rootfs
+  release_telephony
   if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ] && pidof_ok system_server; then
     log "stopping retained HyperOS framework before clean display/framework restart"
     setprop ctl.stop zygote 2>/dev/null || true
@@ -1138,6 +1179,9 @@ cmd_run() {
     KEEP_SS_PID="${1:-}"
   else
     pause_wpa_supplicant
+    if [ "${HYPERLINUX_FREEZE_TELEPHONY:-0}" = 1 ]; then
+      freeze_telephony
+    fi
     log "stopping HyperOS framework (zygote) and display (SurfaceFlinger, composer)"
     UI_STOPPED=1
     setprop ctl.stop zygote 2>/dev/null || true

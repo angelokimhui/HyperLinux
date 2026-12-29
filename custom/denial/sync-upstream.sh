@@ -84,13 +84,14 @@ echo "upstream=$latest pinned=$PINNED patches=clean"
 if [ "$MODE" = "--update" ]; then
   cat > "$ENV_FILE" <<EOF
 # Pinned upstream Denial source for custom/denial.
-# Update with custom/denial/sync-upstream.sh --update after reviewing upstream.
+# Keep this compatible with Debian 13 trixie (not rolling): verify a Debian 13
+# build before updating with custom/denial/sync-upstream.sh --update.
 DENIAL_VERSION=$latest
 DENIAL_UPSTREAM_REPO=$REPO
 DENIAL_TARBALL_URL=$url
 DENIAL_SHA256=$sha
 EOF
   echo "sync-upstream: updated $ENV_FILE as $latest"
-  echo "next: run custom/denial/build.sh (or custom-build workflow) and test the rebuilt deniald"
+  echo "next: verify a Debian 13 trixie build via custom-build, test deniald, then deploy"
 fi
 exit 10

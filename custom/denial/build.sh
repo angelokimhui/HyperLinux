@@ -88,9 +88,6 @@ if [ ! -f "$TARBALL" ]; then
   mv -f "$TARBALL.part" "$TARBALL"
 fi
 printf '%s  %s\n' "$SHA256" "$TARBALL" | sha256sum -c -
-if [ "$SHA256" = "df6a58a95107a743955c9000aa096dae00e8f1550a8410f2b559123419eb20c1" ] && [ "$VERSION" != "0.7.12" ]; then
-  echo "build.sh: warning: DENIAL_SHA256 is the 0.7.12 pin but DENIAL_VERSION=$VERSION" >&2
-fi
 
 rm -rf "$SRC" "$BUILD" "$INSTALL"
 mkdir -p "$SRC"

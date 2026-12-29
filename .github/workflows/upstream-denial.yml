@@ -2,13 +2,13 @@ name: upstream-denial
 
 on:
   schedule:
-    # Check daily for new denialwm/denial releases.
+    # Check daily for new denialwm/denial releases (advisory only).
     - cron: '17 4 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  issues: write
 
 jobs:
   sync-check:
@@ -26,6 +26,7 @@ jobs:
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           {
             echo "### Denial upstream sync check"
+            echo "HyperLinux pins Denial $(awk -F= '$1=="DENIAL_VERSION"{print $2}' custom/denial/upstream.env) because Debian 13 trixie ships fixed library versions; do not bump the pin without verifying a Debian 13 build first."
             echo '```'
             cat upstream-check.log
             echo '```'
@@ -35,43 +36,23 @@ jobs:
             exit 1
           fi
 
-      - name: Update pin and open/update PR
-        if: steps.check.outputs.rc == '10'
+      - name: Notify about available upstream release
+        if: steps.check.outputs.rc == '10' || steps.check.outputs.rc == '20'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          set +e
-          bash custom/denial/sync-upstream.sh --update | tee upstream-update.log
-          rc=${PIPESTATUS[0]}
-          set -e
-          if [ "$rc" -ne 10 ] && [ "$rc" -ne 0 ]; then
-            echo "::error::upstream update failed (patch conflict); rebase custom/denial/patches manually"
-            exit 1
-          fi
-          ver=$(awk -F= '$1=="DENIAL_VERSION"{print $2}' custom/denial/upstream.env)
-          branch="upstream-denial-$ver"
-          if git diff --quiet -- custom/denial/upstream.env; then
-            echo "upstream.env already pinned to $ver"
+          ver=$(sed -n 's/^upstream=\([^ ]*\).*/\1/p' upstream-check.log | head -1)
+          [ -n "$ver" ] || ver=unknown
+          title="denial: upstream $ver available (review Debian 13 compatibility)"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number' 2>/dev/null || true)
+          if [ -n "$existing" ]; then
+            echo "issue #$existing already tracks upstream $ver"
             exit 0
           fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git checkout -B "$branch"
-          git add custom/denial/upstream.env
-          git commit -m "denial: sync upstream pin to $ver"
-          git push -f origin "HEAD:refs/heads/$branch"
-          existing=$(gh pr list --head "$branch" --json number --jq '.[0].number' 2>/dev/null || true)
-          if [ -n "$existing" ]; then
-            gh pr comment "$existing" --body "Upstream check refreshed the pin to Denial $ver."
+          if [ "${{ steps.check.outputs.rc }}" = "20" ]; then
+            body="Upstream Denial $ver is newer than the pinned release, but custom/denial/patches/*.patch do not apply cleanly. Rebase the patches, verify a Debian 13 trixie build via custom-build, then run custom/denial/sync-upstream.sh --update."
           else
-            gh pr create --base main --head "$branch" \
-              --title "denial: sync upstream pin to $ver" \
-              --body "Automated check found denialwm/denial $ver and all custom/denial/patches still apply cleanly. Review and merge to rebuild via custom-build."
+            body="Upstream Denial $ver is newer than the pinned release and custom/denial/patches still apply cleanly. Do not bump automatically: Debian 13 trixie is not rolling and may lack new library/Rust requirements. Verify with a Debian 13 build via custom-build, then run custom/denial/sync-upstream.sh --update."
           fi
-
-      - name: Report patch conflict
-        if: steps.check.outputs.rc == '20'
-        run: |
-          echo "::error::denialwm/denial has a newer release but custom/denial/patches conflict; rebase patches manually"
-          exit 1
+          gh issue create --title "$title" --body "$body"

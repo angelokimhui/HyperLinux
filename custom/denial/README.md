@@ -87,6 +87,14 @@ bash custom/denial/sync-upstream.sh --check   # test patches against latest rele
 bash custom/denial/sync-upstream.sh --update  # update upstream.env when patches apply
 ```
 
+**Debian compatibility policy:** HyperLinux intentionally stays on the pinned
+tarball (currently Denial 0.7.12) because Debian 13 trixie is a stable release
+with fixed library versions; newer Denial releases may require newer
+Rust/libraries not yet in trixie. Never bump the pin just because upstream
+moved — first build the candidate in the Debian 13 `custom-build` workflow and
+confirm the libs/Rust requirements are available, then run
+`sync-upstream.sh --update` and test `deniald`.
+
 `sync-upstream.sh --check` exits `0` when already up to date, `10` when a newer
 release exists and all patches apply cleanly, `20` when patches conflict, and
 `1` on a network/other error. `--update` rewrites `upstream.env` only in the
@@ -95,8 +103,8 @@ workflow (`workflow_dispatch` or push under `custom/denial/`) and test the
 new `deniald` before deploying.
 
 `.github/workflows/upstream-denial.yml` runs this check daily (and on
-`workflow_dispatch`). When a newer upstream release exists and the patches
-still apply, it opens/updates a PR bumping `upstream.env`; if a patch
-conflicts, the workflow fails with an error so the patch can be rebased. Also
-run `git log`/checks on `denialwm/denial` `main` before adopting changes; a
-new tag or merged `main` change is picked up the same way.
+`workflow_dispatch`). It is advisory only: when a newer upstream release or a
+patch conflict is found it opens a tracking issue (with the Debian
+compatibility reminder) and never bumps the pin or opens a PR automatically.
+Also run `git log`/checks on `denialwm/denial` `main` before adopting changes;
+a new tag or merged `main` change is picked up the same way.

@@ -486,7 +486,15 @@ cmd_start() {
   cleanup_network
   if [ -f "$STAGE/logs/hangkick.pid" ]; then
     _hk=$(tr -d ' \t\r\n' < "$STAGE/logs/hangkick.pid" 2>/dev/null || true)
-    case "$_hk" in ''|*[!0-9]*) ;; *) kill "$_hk" 2>/dev/null || true ;; esac
+    case "$_hk" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ -r "/proc/$_hk/cmdline" ] &&
+           tr '\0' ' ' < "/proc/$_hk/cmdline" 2>/dev/null | grep -q 'hyperlinux-hang-kick'; then
+          kill "$_hk" 2>/dev/null || true
+        fi
+        ;;
+    esac
     rm -f "$STAGE/logs/hangkick.pid" 2>/dev/null || true
   fi
   release_telephony 2>/dev/null || true
@@ -501,7 +509,18 @@ cmd_start() {
   for _pf in "$STAGE/logs/netdbus.pid" "$STAGE/logs/dbus.pid"; do
     if [ -f "$_pf" ]; then
       _np=$(tr -d ' \t\r\n' < "$_pf" 2>/dev/null || true)
-      case "$_np" in ''|*[!0-9]*) ;; *) kill "$_np" 2>/dev/null || true ;; esac
+      case "$_np" in
+        ''|*[!0-9]*) ;;
+        *)
+          if [ -r "/proc/$_np/cmdline" ]; then
+            _npc=$(tr '\0' ' ' < "/proc/$_np/cmdline" 2>/dev/null || true)
+            case "$_pf" in
+              *netdbus.pid) printf '%s' "$_npc" | grep -q 'network-dbus.py' && kill "$_np" 2>/dev/null || true ;;
+              *dbus.pid) printf '%s' "$_npc" | grep -q 'dbus-daemon' && kill "$_np" 2>/dev/null || true ;;
+            esac
+          fi
+          ;;
+      esac
       rm -f "$_pf" 2>/dev/null || true
     fi
   done

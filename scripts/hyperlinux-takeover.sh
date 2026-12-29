@@ -334,6 +334,9 @@ cmd_start() {
 R="$STAGE/rootfs"
 
 mount_rootfs() {
+  # Clear any leftover stacked mounts from a crashed session or a dev shell
+  # before laying down a clean set of binds and a fresh /run tmpfs.
+  umount_rootfs
   mkdir -p "$R/dev" "$R/proc" "$R/sys" "$R/dev/pts" "$R/run" "$R/tmp" "$R/mnt/host"
   mount -o bind /dev "$R/dev" 2>/dev/null || true
   mount -o bind /proc "$R/proc" 2>/dev/null || true
@@ -348,8 +351,15 @@ mount_rootfs() {
 }
 
 umount_rootfs() {
+  # enter.sh or older sessions may have stacked mounts on the same target
+  # (each mount -t tmpfs/bind adds a layer); peel every layer so a fresh
+  # session never inherits a hidden /run or stale bind mount.
   for _m in "$R/run" "$R/dev/pts" "$R/mnt/host" "$R/sys" "$R/proc" "$R/dev"; do
-    umount "$_m" 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 16 ] && grep -Fq " $_m " /proc/mounts 2>/dev/null; do
+      umount "$_m" 2>/dev/null || break
+      _i=$((_i + 1))
+    done
   done
 }
 

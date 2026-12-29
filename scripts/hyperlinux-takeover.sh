@@ -33,6 +33,8 @@
 #   HYPERLINUX_CAMERA_BRIDGE=1       Start the Camera2 NDK bridge on logs/camera.sock
 #   HYPERLINUX_DEMURA=0              Disable panel calibration/HFC pre-attach (default 1)
 #   HYPERLINUX_VULKAN_NO_DRM_NODE=0  Disable Stagecraft Vulkan for Turnip kgsl (default 1)
+#   HYPERLINUX_DENIAL_PLANES=off|observe|on  Denial hardware-plane policy (default off; direct scanout artifacts on dada)
+#   HYPERLINUX_DENIAL_NO_RT=1        Disable Denial realtime CPU scheduling (default 1; avoids starving Android/watchdog)
 set -u
 
 VERSION="0.1.0"
@@ -307,6 +309,8 @@ cmd_start() {
     HYPERLINUX_CAMERA_BRIDGE="${HYPERLINUX_CAMERA_BRIDGE:-0}" \
     HYPERLINUX_DEMURA="${HYPERLINUX_DEMURA:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
+    HYPERLINUX_DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
+    HYPERLINUX_DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
     "$_setsid" sh "$SELF" run </dev/null >>"$LOG_FILE" 2>&1 &
   _i=0
   while [ "$_i" -lt 30 ] && [ ! -f "$SESSION_FILE" ]; do
@@ -606,6 +610,8 @@ start_denial() {
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
+        DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
+        DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
         /usr/bin/deniald --device /dev/dri/card0 --output-config /root/.config/denial/outputs.conf \
         --software-rendering >>"$DENIAL_LOG" 2>&1 &
@@ -616,6 +622,8 @@ start_denial() {
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
+        DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
+        DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
         MESA_LOADER_DRIVER_OVERRIDE=zink \
         VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
@@ -639,6 +647,8 @@ start_denial() {
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
       HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
+      DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
+      DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
       DENIAL_SHELL_PROFILE=mobile DENIAL_POLKIT_AGENT=0 \
       RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
@@ -652,6 +662,8 @@ start_denial() {
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
       HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
       HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
+      DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
+      DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
       MESA_LOADER_DRIVER_OVERRIDE=zink \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \

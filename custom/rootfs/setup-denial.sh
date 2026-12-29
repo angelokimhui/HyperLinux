@@ -34,7 +34,7 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y denial
 
 # HyperLinux output config: disable the msm_drm Virtual connectors, make DSI-1
-# primary and use the 480 dpi / 3x phone scale. Install both the system drop-in
+# primary and use the 200% phone scale. Install both the system drop-in
 # (for a normal non-root session) and the root user's config: HyperLinux runs
 # the session as root, and denial-session treats a writable
 # /root/.config/denial/outputs.conf as direct user state (the drop-in is
@@ -44,6 +44,14 @@ install -m 0644 "$SCRIPT_DIR/90-hyperlinux.conf" \
   /etc/denial/outputs.conf.d/90-hyperlinux.conf
 install -m 0644 "$SCRIPT_DIR/90-hyperlinux.conf" \
   /root/.config/denial/outputs.conf
+
+# Seed Denial shell settings for the phone: keep the panel awake during bring-up
+# instead of the mobile default 30 s DPMS/lock (Denial has no working lock
+# screen authentication in the chroot anyway). Existing user settings are kept.
+if [ ! -e /root/.config/denial/settings.json ]; then
+  install -m 0600 "$SCRIPT_DIR/denial-settings-mobile.json" \
+    /root/.config/denial/settings.json
+fi
 
 # Configure the Denial Mobile shell by default (the supervisor also exports
 # DENIAL_SHELL_PROFILE=mobile).

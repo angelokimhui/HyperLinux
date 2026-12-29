@@ -1,0 +1,18 @@
+{
+  "version": 30,
+  "revision": 1,
+  "appearance": {
+    "colorSchemePreference": "preferLight",
+    "glass": {
+      "appearance": "light"
+    },
+    "homeLabelSize": 17
+  },
+  "power": {
+    "idleDpmsEnabled": false,
+    "idleDpmsTimeoutSeconds": 7200,
+    "idleLockEnabled": false,
+    "idleLockTimeoutSeconds": 7200,
+    "idleSuspendTimeoutSeconds": 7200
+  }
+}

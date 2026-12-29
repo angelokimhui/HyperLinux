@@ -2960,6 +2960,58 @@ static int run_relay(const char* stage, int port, int connect_timeout_ms) {
 // Denial later hides these plane IDs (HYPERLINUX_DEMURA_PLANES) and keeps its
 // primary-plane commits separate; the HFC planes and CRTC calibration props
 // stay attached across those commits, so the SDE demura block remains armed.
+static Plane* demura_primary_plane(Kms* k) {
+  Plane* preferred = NULL;
+  Plane* fallback = NULL;
+  for (int i = 0; i < k->nplanes; i++) {
+    Plane* pl = &k->planes[i];
+    if (pl->type != DRM_PLANE_TYPE_PRIMARY || !pl->fb_prop || !pl->crtc_prop || !pl->xrgb) continue;
+    if (pl->id == 129) preferred = pl;
+    else if (!fallback) fallback = pl;
+  }
+  return preferred ? preferred : fallback;
+}
+
+static int demura_build_attach(Kms* k, int with_primary, AtomicArrays* a) {
+  aa_reset(a);
+  if (with_primary) {
+    Plane* pp = demura_primary_plane(k);
+    if (!pp) {
+      fprintf(stderr, "demura: no usable primary plane for attach fallback\n");
+      return 0;
+    }
+    if (!k->fb[0].fb_id) {
+      if (!kms_create_fb(k, &k->fb[0], (uint32_t)k->panel_w, (uint32_t)k->panel_h, DRM_FORMAT_XRGB8888)) {
+        fprintf(stderr, "demura: black primary framebuffer allocation failed\n");
+        return 0;
+      }
+    }
+    PairList l;
+    memset(&l, 0, sizeof l);
+    plane_props_rect(pp, k->crtc, k->fb[0].fb_id, 0, 0, (uint32_t)k->panel_w, (uint32_t)k->panel_h,
+                     0, 0, (uint32_t)k->panel_w, (uint32_t)k->panel_h, 1, 0, &l);
+    if (!aa_obj(a, pp->id, l.n, l.props, l.vals)) return 0;
+  }
+  if (k->hfc_ready && !append_hfc_planes(k, a)) return 0;
+  if (k->nsaved_cp > 0) {
+    uint32_t rp[64];
+    uint64_t rv[64];
+    int rn = 0;
+    for (int i = 0; i < k->nsaved_cp && rn < 64; i++) {
+      rp[rn] = k->saved_cp[i].id;
+      rv[rn] = k->saved_cp[i].val;
+      rn++;
+    }
+    if (!aa_obj(a, k->crtc, rn, rp, rv)) return 0;
+  }
+  return 1;
+}
+
+// Pre-attach panel calibration (demura CRTC properties) and the demura HFC
+// skip-blending planes before Denial takes DRM master. Denial later hides these
+// plane IDs (HYPERLINUX_DEMURA_PLANES) and keeps its primary-plane commits
+// separate; the HFC planes and CRTC calibration props stay attached across
+// those commits, so the SDE demura block remains armed.
 static int demura_apply(const char* calib_path, const char* hfc_path, const char* env_path) {
   if (calib_path && calib_path[0]) {
     int loaded = calib_load(calib_path);
@@ -2990,40 +3042,43 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
     return 1;
   }
   AtomicArrays a;
-  aa_reset(&a);
-  uint32_t cp[2];
-  uint64_t cv[2];
-  int cn = 0;
-  cp[cn] = k.conn_crtc_prop; cv[cn] = k.crtc; cn++;
-  if (k.conn_ft_prop) {
-    cp[cn] = k.conn_ft_prop;
-    cv[cn] = k.conn_ft_val;
-    cn++;
-  }
-  if (!aa_obj(&a, k.conn, cn, cp, cv)) { kms_close(&k); return 1; }
-  uint32_t rp[64];
-  uint64_t rv[64];
-  int rn = 0;
-  rp[rn] = k.crtc_active_prop; rv[rn] = 1; rn++;
-  rp[rn] = k.crtc_mode_prop; rv[rn] = k.mode_blob; rn++;
-  for (int i = 0; i < k.nsaved_cp && rn < 64; i++) {
-    rp[rn] = k.saved_cp[i].id;
-    rv[rn] = k.saved_cp[i].val;
-    rn++;
-  }
-  if (!aa_obj(&a, k.crtc, rn, rp, rv)) { kms_close(&k); return 1; }
-  if (k.hfc_ready && !append_hfc_planes(&k, &a)) {
-    fprintf(stderr, "demura: could not append HFC planes\n");
-    kms_close(&k);
-    return 1;
-  }
+  // Step 1: activate the CRTC with the panel's preferred mode (same handshake
+  // as the Hyper-iOS relay; a bare mode-only commit does not arm demura yet).
+  if (!build_mode_only(&k, k.mode_blob, 0, &a)) { kms_close(&k); return 1; }
   if (atomic_ioctl(&k, &a, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET) != 0) {
-    fprintf(stderr, "demura: TEST_ONLY failed: %s\n", strerror(errno));
+    fprintf(stderr, "demura: mode-only TEST_ONLY failed: %s\n", strerror(errno));
     kms_close(&k);
     return 1;
   }
   if (atomic_ioctl(&k, &a, DRM_MODE_ATOMIC_ALLOW_MODESET) != 0) {
-    fprintf(stderr, "demura: attach commit failed: %s\n", strerror(errno));
+    fprintf(stderr, "demura: mode-only commit failed: %s\n", strerror(errno));
+    kms_close(&k);
+    return 1;
+  }
+  fprintf(stderr, "demura: mode-only commit ok (crtc=%u mode=%ux%u)\n", k.crtc, k.panel_w, k.panel_h);
+
+  // Step 2: attach HFC skip planes + calibration props in one commit. First
+  // without a primary plane, then with a black primary plane if SDE requires
+  // an active primary for its skip-blend validation.
+  int attach_ok = 0;
+  for (int with_primary = 0; with_primary <= 1 && !attach_ok; with_primary++) {
+    if (!demura_build_attach(&k, with_primary, &a)) continue;
+    errno = 0;
+    if (atomic_ioctl(&k, &a, DRM_MODE_ATOMIC_TEST_ONLY) != 0) {
+      fprintf(stderr, "demura: attach TEST_ONLY failed (primary=%d): %s\n", with_primary, strerror(errno));
+      continue;
+    }
+    errno = 0;
+    if (atomic_ioctl(&k, &a, 0) != 0) {
+      fprintf(stderr, "demura: attach commit failed (primary=%d): %s\n", with_primary, strerror(errno));
+      continue;
+    }
+    attach_ok = 1;
+    fprintf(stderr, "demura: attach ok (primary=%d calib_props=%d hfc_planes=%d hfc_fb=%u black_fb=%u)\n",
+            with_primary, k.nsaved_cp, g_hfc.nplanes, k.hfc_fb.fb_id, k.fb[0].fb_id);
+  }
+  if (!attach_ok) {
+    fprintf(stderr, "demura: all attach candidates failed\n");
     kms_close(&k);
     return 1;
   }
@@ -3037,20 +3092,16 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
         fprintf(f, "%s%u", i ? "," : "", g_hfc.planes[i].plane_id);
       }
       fprintf(f, "\nHYPERLINUX_DEMURA_HFC_FB=%u\n", k.hfc_fb.fb_id);
+      if (k.fb[0].fb_id) fprintf(f, "HYPERLINUX_DEMURA_BLACK_FB=%u\n", k.fb[0].fb_id);
       fclose(f);
       rename(tmp, env_path);
     }
   }
-  fprintf(stderr, "demura: applied calib_props=%d hfc_planes=%d hfc_fb=%u crtc=%u (master released on exit)\n",
-          k.nsaved_cp, g_hfc.nplanes, k.hfc_fb.fb_id, k.crtc);
   // Deliberately do not call kms_close(): keep the HFC framebuffer/skip planes
   // attached; the process exit closes the fd and drops DRM master.
   return 0;
 }
 
-
-// Detach the pre-attached HFC skip planes and remove their framebuffer before
-// HyperOS display services restart. Reads DEMURA.env written by --apply.
 static int demura_cleanup(const char* env_path) {
   if (!env_path || !env_path[0]) return 0;
   FILE* f = fopen(env_path, "r");
@@ -3062,6 +3113,7 @@ static int demura_cleanup(const char* env_path) {
   uint32_t plane_ids[8];
   int nplanes = 0;
   uint32_t hfc_fb = 0;
+  uint32_t black_fb = 0;
   while (fgets(line, sizeof line, f)) {
     if (strncmp(line, "HYPERLINUX_DEMURA_PLANES=", 25) == 0) {
       char* p = line + 25;
@@ -3076,10 +3128,13 @@ static int demura_cleanup(const char* env_path) {
     } else if (strncmp(line, "HYPERLINUX_DEMURA_HFC_FB=", 25) == 0) {
       int id = atoi(line + 25);
       if (id > 0) hfc_fb = (uint32_t)id;
+    } else if (strncmp(line, "HYPERLINUX_DEMURA_BLACK_FB=", 27) == 0) {
+      int id = atoi(line + 27);
+      if (id > 0) black_fb = (uint32_t)id;
     }
   }
   fclose(f);
-  if (nplanes == 0 && hfc_fb == 0) return 0;
+  if (nplanes == 0 && hfc_fb == 0 && black_fb == 0) return 0;
 
   int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
   if (fd < 0) {
@@ -3127,8 +3182,13 @@ static int demura_cleanup(const char* env_path) {
     if (xioctl(fd, DRM_IOCTL_MODE_RMFB, &fb_id) < 0)
       fprintf(stderr, "demura-cleanup: RMFB %u failed: %s\n", hfc_fb, strerror(errno));
   }
+  if (black_fb) {
+    uint32_t fb_id = black_fb;
+    if (xioctl(fd, DRM_IOCTL_MODE_RMFB, &fb_id) < 0)
+      fprintf(stderr, "demura-cleanup: RMFB black %u failed: %s\n", black_fb, strerror(errno));
+  }
   close(fd);
-  if (ok) fprintf(stderr, "demura-cleanup: detached %d HFC planes and removed fb=%u\n", nplanes, hfc_fb);
+  if (ok) fprintf(stderr, "demura-cleanup: detached %d HFC planes and removed fb=%u black_fb=%u\n", nplanes, hfc_fb, black_fb);
   return ok ? 0 : 1;
 }
 

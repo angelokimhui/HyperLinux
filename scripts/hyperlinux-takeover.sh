@@ -31,12 +31,14 @@
 #   HYPERLINUX_SESSION_TIMEOUT=SEC   Auto-return after SEC seconds of session (0 = off)
 #   HYPERLINUX_CHORD_MS=MS           Volume Up+Down hold time (default 1000 ms)
 #   HYPERLINUX_CAMERA_BRIDGE=1       Start the Camera2 NDK bridge on logs/camera.sock
-#   HYPERLINUX_DEMURA=0              Disable panel calibration/HFC pre-attach (default 1)
+#   HYPERLINUX_DEMURA=1            Enable demura helper (default 0 while debugging black-screen)
 #   HYPERLINUX_VULKAN_NO_DRM_NODE=0  Disable Stagecraft Vulkan for Turnip kgsl (default 1)
 #   HYPERLINUX_DENIAL_PLANES=off|observe|on  Denial hardware-plane policy (default off; direct scanout artifacts on dada)
 #   HYPERLINUX_DENIAL_NO_RT=1        Disable Denial realtime CPU scheduling (default 1; avoids starving Android/watchdog)
 #   HYPERLINUX_FORCE_8BIT=1           Prefer 8-bit XR24 LINEAR scanout (default 0; experimental/tested separately)
 #   HYPERLINUX_XWAYLAND=1            Start Xwayland for X11 apps (default 0 while isolating stability; Wayland apps work without it)
+#   HYPERLINUX_DPMS_CYCLE=1          Run startup wlopm DPMS off/on band fix (default 0 until validated)
+#   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
 set -u
 
 VERSION="0.1.0"
@@ -212,6 +214,28 @@ OK_FILE="$STAGE/logs/display_ok"
 LOG_FILE="$STAGE/logs/takeover.log"
 DENIAL_LOG="$STAGE/logs/denial.log"
 NETWORK_BIN="$STAGE/custom/network/bin/hyperlinux-network"
+SYNC_PID=""
+
+start_log_sync() {
+  [ "${HYPERLINUX_LOG_SYNC:-1}" = 1 ] || return 0
+  (
+    while :; do
+      sync
+      sleep 2
+    done
+  ) &
+  SYNC_PID=$!
+  printf '%s\n' "$SYNC_PID" > "$STAGE/logs/sync.pid" 2>/dev/null || true
+}
+
+stop_log_sync() {
+  if [ -n "${SYNC_PID:-}" ]; then
+    kill "$SYNC_PID" 2>/dev/null || true
+    wait "$SYNC_PID" 2>/dev/null || true
+    SYNC_PID=""
+  fi
+  rm -f "$STAGE/logs/sync.pid" 2>/dev/null || true
+}
 COOLDOWN_FILE="$STAGE/markers/last-return"
 
 takeover_supervisor_alive() {
@@ -314,7 +338,11 @@ cmd_start() {
     HYPERLINUX_CHORD_MS="${HYPERLINUX_CHORD_MS:-1000}" \
     DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
     HYPERLINUX_CAMERA_BRIDGE="${HYPERLINUX_CAMERA_BRIDGE:-0}" \
-    HYPERLINUX_DEMURA="${HYPERLINUX_DEMURA:-1}" \
+    HYPERLINUX_DEMURA="${HYPERLINUX_DEMURA:-0}" \
+    HYPERLINUX_DPMS_CYCLE="${HYPERLINUX_DPMS_CYCLE:-0}" \
+    HYPERLINUX_NETWORK="${HYPERLINUX_NETWORK:-1}" \
+    HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
+    HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
     HYPERLINUX_DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
     HYPERLINUX_DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
@@ -445,7 +473,7 @@ setup_chroot_udev() {
 }
 
 save_demura_snapshot() {
-  [ "${HYPERLINUX_DEMURA:-1}" = 1 ] || { log "demura: snapshot disabled"; return 0; }
+  [ "${HYPERLINUX_DEMURA:-0}" = 1 ] || { log "demura: snapshot disabled"; return 0; }
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
   if [ ! -x "$_dbin" ]; then
     log "demura: helper missing at $_dbin; skipping panel calibration snapshot"
@@ -463,7 +491,7 @@ save_demura_snapshot() {
 
 apply_demura() {
   DEMURA_PLANES=""
-  [ "${HYPERLINUX_DEMURA:-1}" = 1 ] || return 0
+  [ "${HYPERLINUX_DEMURA:-0}" = 1 ] || return 0
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
   [ -x "$_dbin" ] || return 0
   if [ ! -s "$STAGE/logs/calib.bin" ] || [ ! -s "$STAGE/logs/hfc.bin" ]; then
@@ -662,7 +690,7 @@ start_camera_bridge() {
 # it while keeping the same XR30 scanout path. wlopm is optional; skip if
 # missing.
 cycle_display_power() {
-  [ "${HYPERLINUX_DPMS_CYCLE:-1}" = 1 ] || return 0
+  [ "${HYPERLINUX_DPMS_CYCLE:-0}" = 1 ] || return 0
   [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || return 0
   [ -x "$R/usr/bin/wlopm" ] || { log "display: wlopm missing; skipping startup DPMS cycle"; return 0; }
   _w=""
@@ -676,22 +704,51 @@ cycle_display_power() {
   done
   [ -n "$_w" ] || { log "display: no Wayland socket; skipping DPMS cycle"; return 0; }
   _wn=${_w##*/}
-  sleep 2.5
+  _c_run() {
+    chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+      XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY="$_wn" "$@" 2>/dev/null
+  }
+  # Wait until the control socket answers and the shell has settled. Toggling
+  # the panel ~2.5s after socket creation blacked it out: the wake gate waits
+  # for Flutter's lock-layout acknowledgement, which was not ready yet.
+  _i=0
+  while [ "$_i" -lt 100 ]; do
+    kill -0 "$SESSION_PID" 2>/dev/null || return 0
+    if _c_run /usr/bin/denialctl --json status >/dev/null 2>&1; then break; fi
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  sleep 5
   kill -0 "$SESSION_PID" 2>/dev/null || return 0
-  if ! chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
-      XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY="$_wn" \
-      /usr/bin/wlopm --off DSI-1 >/dev/null 2>&1; then
+  _out=$(_c_run /usr/bin/denialctl --json outputs || true)
+  if ! printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
+    log "display: DSI-1 not powered before cycle; skipping DPMS cycle"
+    return 0
+  fi
+  if ! _c_run /usr/bin/wlopm --off DSI-1; then
     log "display: wlopm power-off failed; skipping DPMS cycle"
     return 0
   fi
-  sleep 0.5
-  if ! chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
-      XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY="$_wn" \
-      /usr/bin/wlopm --on DSI-1 >/dev/null 2>&1; then
-    log "display: wlopm power-on failed"
-    return 0
+  sleep 1
+  _ok=0
+  _try=1
+  while [ "$_try" -le 4 ]; do
+    _c_run /usr/bin/wlopm --on DSI-1 || true
+    sleep 1
+    _out=$(_c_run /usr/bin/denialctl --json outputs || true)
+    if printf '%s' "$_out" | grep -Eq '"powered"[[:space:]]*:[[:space:]]*true'; then
+      _ok=1
+      break
+    fi
+    log "display: DSI-1 still powered off after wlopm --on (attempt $_try/4)"
+    _try=$((_try + 1))
+  done
+  if [ "$_ok" = 1 ]; then
+    log "display: cycled DSI-1 DPMS off/on and verified output powered on"
+  else
+    log "display: failed to power DSI-1 back on after DPMS cycle; returning to HyperOS"
+    : > "$RETURN_FILE" 2>/dev/null || true
   fi
-  log "display: cycled DSI-1 DPMS off/on to clear cold-handoff band"
 }
 
 start_denial() {
@@ -824,6 +881,7 @@ start_return_chord() {
 
 restore_hyperos() {
   log "restoring HyperOS..."
+  stop_log_sync
   rm -f "$RETURN_FILE" 2>/dev/null || true
   stop_session
   cleanup_demura
@@ -871,6 +929,7 @@ cmd_run() {
   rm -f "$RETURN_FILE" "$OK_FILE" "$STAGE/logs/session.pid" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true
   echo $$ > "$PID_FILE"
   : > "$SESSION_FILE"
+  start_log_sync
   echo hyperlinux-takeover > /sys/power/wake_lock 2>/dev/null || true
   reset_crashrecovery_window
 
@@ -993,6 +1052,11 @@ recover_hyperos_ui() {
     return 2
   fi
   say "takeover=recovering (previous supervisor is gone)"
+  if [ -f "$STAGE/logs/sync.pid" ]; then
+    _sp=$(tr -d ' \t\r\n' < "$STAGE/logs/sync.pid" 2>/dev/null || true)
+    case "$_sp" in ''|*[!0-9]*) ;; *) kill "$_sp" 2>/dev/null || true ;; esac
+    rm -f "$STAGE/logs/sync.pid" 2>/dev/null || true
+  fi
   echo hyperlinux-takeover > /sys/power/wake_unlock 2>/dev/null || true
   rm -f "$RETURN_FILE" "$OK_FILE" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true
   for _p in $(pidof deniald 2>/dev/null) $(pidof denial-session 2>/dev/null) $(pidof Xwayland 2>/dev/null); do

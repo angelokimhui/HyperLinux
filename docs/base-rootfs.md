@@ -29,11 +29,13 @@ Alternates if needed: Ubuntu 24.04/26.04 LTS arm64 (same APT repo, heavier), Fed
 ## Session entry
 
 - Bind mounts: `/dev`, `/dev/pts`, `/proc`, `/sys`, `/run` (tmpfs), `/tmp` (tmpfs), `/dev/shm` (tmpfs).
-- Start `seatd` (or systemd if it runs cleanly in the namespace), export `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE=wayland`.
-- Launch `/usr/bin/denial-session` (first bring-up: with software rendering env `DENIAL_NO_VULKAN=1` / `--software-rendering` as needed).
+- No systemd PID 1 in the chroot (kernel has no user/PID namespaces): `denial-session` runs its no-systemd launcher path. Seat access uses `LIBSEAT_BACKEND=builtin` + `SEATD_VTBOUND=0` (Android has no `/dev/tty0`).
+- Launch `/usr/bin/denial-session` with `DENIAL_SHELL_PROFILE=mobile`, `XDG_RUNTIME_DIR=/run/user/0`, and the custom Mesa GPU env:
+  `MESA_LOADER_DRIVER_OVERRIDE=zink`,
+  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json`.
+- Fallback: `--software-rendering` (`kms_swrast` over softpipe) when GPU init fails.
 
 ## Open items to validate
 
-- Running systemd in a chroot/namespace on the Android GKI kernel (cgroups, `/run`, logind seats). If fragile, run Denial with `seatd` + D-Bus session without a systemd user manager (supported path).
-- Whether Denial's DRM backend can take over the already-moded card0 with our calibration/HFC commit (see architecture §Display).
-- Mesa version with Adreno 830 (a8xx) support and the kgsl KMD.
+- First guarded takeover: whether Denial's DRM backend takes over the already-moded card0 cleanly and restores HyperOS on return.
+- Panel calibration / demura / HFC blocks in Denial's KMS commit path (see architecture §Display).

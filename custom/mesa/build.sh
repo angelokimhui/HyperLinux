@@ -1,9 +1,10 @@
 #!/bin/bash
-# Build the hyperlinux-mesa-kgsl payload: Mesa Turnip/Freedreno with the kgsl
-# kernel-mode driver for glibc (Debian 13 arm64 rootfs).
+# Build HyperLinux's custom Mesa (Turnip/Freedreno with the kgsl kernel-mode
+# driver + zink) for glibc (Debian 13 arm64 rootfs).
 #
 # Run inside the staged Debian rootfs as root (see dev/enter-chroot.sh):
-#   sh /mnt/host/custom/mesa/build.sh
+#   sh /mnt/host/custom/mesa/build.sh     # builds into /mnt/host/mesa-install
+#   sh /mnt/host/custom/mesa/install.sh   # packages + installs into the rootfs
 #
 # Environment:
 #   MESA_VERSION   upstream version (default 26.3.3)
@@ -49,21 +50,32 @@ for p in "$PATCH_DIR"/*.patch; do
   patch -p1 -d "$SRC" < "$p"
 done
 
-# -Dfreedreno-kmds=kgsl is the whole point: it compiles Turnip's kgsl KNL and
-# the Freedreno Gallium kgsl path. 0001-build-dril-with-kgsl.patch lets the
-# dril/kgsl_dri.so target build without X11/GLX.
+# -Dfreedreno-kmds=kgsl is the whole point: it compiles Turnip's kgsl KNL so
+# Vulkan reaches the Adreno 830 through /dev/kgsl-3d0. Mesa has no Gallium
+# freedreno kgsl winsys, so Denial's GLES compositor goes through zink
+# (GLES -> Vulkan -> Turnip -> kgsl); the freedreno Gallium driver is kept as
+# the msm fallback, and softpipe provides the kms_swrast / swrast drivers for
+# Denial's --software-rendering fallback without needing LLVM. The patch
+# 0001-build-dril-with-kgsl.patch lets the dril target (libdril_dri.so +
+# zink_dri.so / msm_dri.so / kgsl_dri.so / kms_swrast_dri.so) build without
+# X11/GLX, and -Dglvnd=disabled makes Mesa build the real libEGL.so.1 /
+# libGLESv2.so.2 (not libEGL_mesa.so.0 wrappers) that install.sh wires up.
 meson setup "$BUILD" "$SRC" \
   --prefix=/usr --libdir=lib/aarch64-linux-gnu \
   -Dplatforms=wayland \
-  -Dgallium-drivers=freedreno,zink \
+  -Dgallium-drivers=freedreno,zink,softpipe \
   -Dvulkan-drivers=freedreno \
   -Dfreedreno-kmds=kgsl \
+  -Dglvnd=disabled \
   -Dglx=disabled -Dllvm=disabled -Dtools= \
   -Dbuildtype=release -Dstrip=true
 ninja -C "$BUILD" -j"$(nproc)"
 DESTDIR="$INSTALL" ninja -C "$BUILD" install
 
 echo "build.sh: staged runtime files in $INSTALL"
+echo "build.sh: next run: sh $(dirname -- "$0")/install.sh"
 ls -l "$INSTALL/usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so" \
       "$INSTALL/usr/lib/aarch64-linux-gnu/libgallium-$VERSION.so" \
-      "$INSTALL/usr/lib/aarch64-linux-gnu/dri/kgsl_dri.so"
+      "$INSTALL/usr/lib/aarch64-linux-gnu/libEGL.so.1.0.0" \
+      "$INSTALL/usr/lib/aarch64-linux-gnu/dri/libdril_dri.so" \
+      "$INSTALL/usr/lib/aarch64-linux-gnu/dri/zink_dri.so"

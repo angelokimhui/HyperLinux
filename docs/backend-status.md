@@ -19,23 +19,32 @@ Development scratch stage: `/data/local/tmp/hyperlinux/` on the maintainer's pho
 - Extracted to `/data/local/tmp/hyperlinux/rootfs` with numeric ownership.
 - `chroot` with bind mounts `/dev`, `/proc`, `/sys`, `/dev/pts`, tmpfs `/run`, `/tmp`; DNS via `/etc/resolv.conf` (`1.1.1.1`, `8.8.8.8`).
 - Denial installed from the signed first-party APT repo (fingerprint `AE4108FA5E91E26BE0EE331E0F5B3AD16E023091`): **denial 0.7.12-1** + **denial-flutter-engine 0.7.12-1** (rootfs ~1.3 GB after deps).
-- `denial-session --check` passes: compositor, control client, Flutter bundle, output config, DRM `/dev/dri/card0`, render device `/dev/dri/card0`, driver `msm_drm`, Mesa rendering hardware/default, desktop profile (set `DENIAL_SHELL_PROFILE=mobile` for phone shell), Xwayland.
+- `denial-session --check` passes: compositor, control client, Flutter bundle, output config, DRM `/dev/dri/card0`, render device `/dev/dri/card0`, driver `msm_drm`, Mesa rendering hardware/default, shell profile `mobile`, Flutter renderer `impeller (Slimpeller)`, Xwayland.
+- Rootfs provisioning scripts live in [`custom/rootfs/`](../custom/rootfs/).
 
-## GPU / Vulkan
+## GPU / Vulkan / EGL
 
-- Debian trixie Mesa 25.0.7 does **not** support Adreno 830 (`a8xx`), and Debian's Mesa build omits the kgsl KMD (`/dev/kgsl-3d0` string absent from `libvulkan_freedreno.so` / `libdril_dri.so`).
-- Trixie-backports has Mesa 26.1.6 (arm64); it knows `a830` but still has no kgsl KMD compiled in (Turnip only probes `/dev/dri/renderD128` msm_drm SDE and finds no physical GPU).
-- Termux's `mesa-vulkan-icd-freedreno` 26.3.3 (bionic, kgsl enabled) **does** enumerate `Adreno (TM) 830` via Turnip on this kernel — so kgsl + Turnip works on the device.
-- Action: build Mesa 26.3.3 from source for Debian/glibc with `-Dfreedreno-kmds=kgsl -Dgallium-drivers=freedreno,zink -Dvulkan-drivers=freedreno` and install into the rootfs; this becomes the `hyperlinux-mesa-kgsl` payload shipped by the app.
+- Debian trixie Mesa 25.0.7 does **not** support Adreno 830 (`a8xx`), and Debian's Mesa build omits the kgsl KMD. Trixie-backports Mesa 26.1.6 knows `a830` but still has no kgsl KMD compiled in.
+- **Custom Mesa 26.3.3** is built from pinned upstream source with `-Dfreedreno-kmds=kgsl -Dgallium-drivers=freedreno,zink -Dvulkan-drivers=freedreno -Dglvnd=disabled` via [`custom/mesa/build.sh`](../custom/mesa/build.sh) (patch `0001-build-dril-with-kgsl.patch`) and installed with [`custom/mesa/install.sh`](../custom/mesa/install.sh). Source of truth for patches and recipe is `custom/mesa/`.
+- **Vulkan verified in chroot**: `vulkaninfo --summary` shows `Adreno (TM) 830` / `turnip Mesa driver` / `Mesa 26.3.3` (plus llvmpipe fallback).
+- **EGL/GLES verified in chroot**: `eglinfo -B -p gbm` with
+  `MESA_LOADER_DRIVER_OVERRIDE=zink` and
+  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json`
+  reports `zink Vulkan 1.4(Adreno (TM) 830 (MESA_TURNIP))` and `OpenGL ES 3.2 Mesa 26.3.3`.
+  - Mesa 26.3.3 has no Gallium freedreno kgsl winsys; zink → Turnip is the GLES path to `/dev/kgsl-3d0`.
+- **GLVND fix (required):** Debian's `libEGL.so.1` / `libGLESv2.so.2` are GLVND wrappers around `libEGL_mesa.so.0` / Debian Mesa 26.1.6. If they are left in place, EGL loads Debian Mesa 26.1.6 next to our 26.3.3 `libgbm`/`libgallium` and `eglInitialize` fails with `failed to add any EGLConfigs`. `custom/mesa/install.sh` backs up the Debian files to `/root/mesa-debian-backup` and points `libEGL.so.1`, `libGLESv2.so.2`, `libGLESv1_CM.so.1`, `libgbm.so.1` at our 26.3.3 libs.
+- Without `MESA_LOADER_DRIVER_OVERRIDE=zink`, EGL tries freedreno `msm_dri.so` on the msm_drm node and fails (no GPU winsys on this kernel).
 
 ## KMS / Denial backend test
 
-- `deniald --device /dev/dri/card0` (TEST_ONLY mode without `--flutter-bundle`) cannot acquire the DRM device while SurfaceFlinger owns master (`EAGAIN`); this is expected before takeover.
-- `seatd` inside the chroot cannot activate a VT (`/dev/tty0` absent on Android), so the session must use libseat's builtin backend (or run directly with root DRM master) once HyperOS userspace is stopped.
-- Full Denial modeset/UI verification therefore belongs to the first guarded takeover; all non-display checks are done here first.
+- Denial's `deniald` always opens `/dev/dri/card0` through libseat and needs DRM master. There is **no nested/headless backend**: `--wayland` only enables the Wayland frontend + Flutter bundle; it still opens the DRM device. Weston's headless backend cannot host `deniald` (`custom/rootfs/denial-nested-test.sh` is the diagnostic that proved this).
+- `seatd` inside the chroot cannot activate a VT (`/dev/tty0` absent on Android). Use `LIBSEAT_BACKEND=builtin` and `SEATD_VTBOUND=0`.
+- With the custom Mesa + zink/Turnip env, pre-takeover `deniald --device /dev/dri/card0 --output-config /etc/denial/outputs.conf` initializes both EGL/GLES contexts (compositor and Flutter), allocates output pools and reaches `testing initial atomic scanout state ... outputs=3`. It then fails only because SurfaceFlinger still owns DRM master (`Permission denied` on KMS `TEST_ONLY` / unprivileged inactive-output restore).
+- Full Denial modeset/UI verification therefore requires the first guarded takeover (stop HyperOS `zygote`, `system_server`, SurfaceFlinger, composer). `scripts/hyperlinux-takeover.sh` implements the supervisor, return chord, cooldown, and RescueParty reset; it sets the zink/Turnip env above and runs `denial-session` with `DENIAL_SHELL_PROFILE=mobile`.
 
 ## Next
 
-1. Finish Mesa-kgsl build, verify `vulkaninfo` shows Adreno 830 inside the chroot.
-2. Package rootfs + Mesa overlay, add payload manifest/checksums.
-3. Port takeover/return scripts (Hyper-iOS safety rules) and run a guarded takeover test.
+1. Run the first guarded takeover test (`scripts/hyperlinux-takeover.sh start`, Volume Up + Volume Down to return), validate Denial UI and return to HyperOS.
+2. Verify the clean `custom/mesa/build.sh` (Wayland-only, `-Dglvnd=disabled`) + `custom/mesa/install.sh` path end-to-end.
+3. Package rootfs + `mesa-kgsl` payload into release artifacts, add payload manifest/checksums.
+4. Wire the app's `switch`/`return` controls to the bundled takeover script.

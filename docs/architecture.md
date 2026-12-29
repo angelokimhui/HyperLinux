@@ -64,19 +64,18 @@ Start with **A with software rendering** for the first Denial bring-up; fall bac
 
 ## GPU
 
-- Android exposes Adreno 830 through **kgsl** (`/dev/kgsl-3d0`), not a DRM render node.
-- **Mesa Turnip** has a kgsl backend; **Zink** provides OpenGL/GLES on top of it. Denial's Stagecraft renderer prefers Vulkan and falls back to GLES.
+- Android exposes Adreno 830 through **kgsl** (`/dev/kgsl-3d0`), not a DRM render node. `/dev/dri/card0` (`msm_drm`) is display-only for our purposes.
+- **Mesa Turnip** (Vulkan) has a kgsl backend. Mesa 26.3.3 has **no Gallium freedreno kgsl winsys**, so GLES/EGL reaches the GPU through **zink** (GLES → zink → Vulkan → Turnip → kgsl). Flutter's Impeller renderer uses Turnip directly; Denial's compositor uses GLES through zink.
 - Kernel kgsl loads Adreno firmware from `/vendor`; GPU clock/thermal stay on stock `msm-adreno-tz`.
-- **Open risk:** Denial's Smithay/GBM output path expects a DRM render device. With kgsl there is no render node, so GPU acceleration needs either:
-  1. a patched Denial/GBM path that renders through Turnip kgsl and presents via shared buffers, or
-  2. a nested Wayland setup (Turnip kgsl renders in the session, frames reach KMS through the relay or a headless host).
-- **Fallback:** Mesa llvmpipe software rendering (`DENIAL_NO_VULKAN=1` / `--software-rendering`); fine for terminal/light desktop on 8 cores.
-- Mesa must be built with the kgsl KMD enabled (`-Dfreedreno-kmds=kgsl,drm`) and the phone's `msm_kgsl.h` UAPI headers, since distro packages are usually DRM-only.
+- **Resolved:** Denial's Smithay/GBM output path needs a DRM node (it opens `/dev/dri/card0` via libseat and requires DRM master), but its EGL/GBM display works on that node with `MESA_LOADER_DRIVER_OVERRIDE=zink` and `VK_DRIVER_FILES=.../freedreno_icd.aarch64.json`; GBM buffers are allocated on card0 and Turnip renders on `/dev/kgsl-3d0`.
+- **Custom Mesa:** built from pinned Mesa 26.3.3 with `-Dfreedreno-kmds=kgsl -Dgallium-drivers=freedreno,zink -Dvulkan-drivers=freedreno -Dglvnd=disabled`; the patch, build script and install script live in [`custom/mesa/`](../custom/mesa/). `install.sh` must replace Debian's GLVND `libEGL.so.1`/`libGLESv2.so.2` wrappers or EGL stays on Debian's Mesa version.
+- **Fallback:** Denial `--software-rendering` (Mesa `kms_swrast` / llvmpipe); fine for bring-up on 8 cores.
+- `LIBSEAT_BACKEND=builtin` + `SEATD_VTBOUND=0` is required inside the chroot (Android has no `/dev/tty0` for VT activation).
 
 ## Userspace / chroot
 
 - Debian 13 arm64 minimal rootfs unpacked under `/data/local/tmp/hyperlinux/rootfs`.
-- Enter with mount + PID namespaces (`unshare`), bind-mounting `/dev`, `/proc`, `/sys`, `/dev/pts`; `/vendor` and `/system` stay available read-only if firmware/tools need them.
+- Enter with a plain `chroot` + bind mounts of `/dev`, `/proc`, `/sys`, `/dev/pts` (the stock kernel has `CONFIG_USER_NS`/`CONFIG_PID_NS` unset, so `unshare` is unavailable); `/vendor` and `/system` stay available read-only if firmware/tools need them.
 - Session environment: `/run`, `/tmp`, `/dev/shm` on tmpfs; `/data` shared paths for home/config if desired.
 - Android's `init` remains PID 1 outside the namespace; HyperOS userspace services stay stopped for the session.
 

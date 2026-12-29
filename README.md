@@ -14,7 +14,7 @@ The desktop/phone shell is **[Denial](https://github.com/denialwm/denial)** (Rus
 
 **Shipped as a standalone Android app** (`com.angelokimhui.hyperlinux`) — not via Termux. The app manages the rootfs/runtime payloads, runs the bundled takeover/return scripts with temporary root, and shows the session logs. Termux is only a development scratch shell.
 
-> Status: **scaffold** — architecture and base decisions are documented; no rootfs or takeover scripts are in this repo yet.
+> Status: **early bring-up** — Debian 13 arm64 rootfs, Denial 0.7.12, custom Mesa 26.3.3 (Turnip + zink via kgsl) and the guarded takeover/return supervisor are working in the development stage; the first on-screen Denial takeover test and the standalone app packaging are next.
 
 ## Why this is simpler than Hyper-iOS
 
@@ -42,6 +42,9 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 | [`docs/base-rootfs.md`](docs/base-rootfs.md) | Debian 13 arm64 rootfs + Denial WM package plan |
 | [`scripts/probe-device.sh`](scripts/probe-device.sh) | Read-only device capability probe (kgsl, DRM, namespaces, root) |
 | [`scripts/hyperlinux-ctl.sh`](scripts/hyperlinux-ctl.sh) | Root control script bundled into the app (`info`, `check`, `switch`, `return`) |
+| [`scripts/hyperlinux-takeover.sh`](scripts/hyperlinux-takeover.sh) | Guarded HyperOS takeover/return supervisor (stops/restarts framework + display owners, runs Denial in the chroot, Volume Up+Down return chord) |
+| [`custom/`](custom/) | Project-specific components: custom Mesa 26.3.3 patches/build/install (Turnip + zink via kgsl) and rootfs provisioning scripts |
+| [`dev/`](dev/) | Development helpers: chroot entry, Mesa build wrapper |
 | [`docs/backend-status.md`](docs/backend-status.md) | Pre-takeover backend bring-up results on the Xiaomi 15 |
 | [`app/`](app) | Standalone Android app project (no external UI libraries) |
 

@@ -491,6 +491,13 @@ cmd_start() {
   fi
   release_telephony 2>/dev/null || true
   release_framework_frozen 2>/dev/null || true
+  # A reboot/crash can leave a stale demura.env from the dead session; never
+  # apply it against HyperOS's current KMS state.
+  if [ -f "$STAGE/logs/demura.env" ] &&
+     { [ "$(tprop init.svc.surfaceflinger)" = running ] ||
+       [ "$(tprop init.svc.vendor.qti.hardware.display.composer)" = running ]; }; then
+    rm -f "$STAGE/logs/demura.env" 2>/dev/null || true
+  fi
   for _pf in "$STAGE/logs/netdbus.pid" "$STAGE/logs/dbus.pid"; do
     if [ -f "$_pf" ]; then
       _np=$(tr -d ' \t\r\n' < "$_pf" 2>/dev/null || true)

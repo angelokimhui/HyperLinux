@@ -27,6 +27,14 @@ binary cannot start on the Xiaomi 15 stock kernel without one small patch:
   devices as initialized), and this env var is the fallback if udev discovery
   still misses devices.
 
+- **`patches/0007-ignore-dpms-off-with-demura.patch`** — while
+  `HYPERLINUX_DEMURA_PLANES` is set (demura HFC skip planes attached),
+  ignores compositor-owned display DPMS off (power button, double-tap sleep,
+  wlopm/wlr output-power off). Denial's KMS `clear()` disables the CRTC while
+  the hidden HFC planes remain attached; on the Xiaomi 15 this caused a
+  `kpanic` full reboot when the screen was turned off with demura active.
+  The panel stays lit for now; proper demura-aware DPMS off/on is still TODO.
+
 No other Denial changes are needed. The Flutter shell bundle and
 `libflutter_engine.so` come from the signed `denial` /
 `denial-flutter-engine` packages; only `/usr/bin/deniald` is rebuilt. The

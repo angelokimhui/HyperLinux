@@ -5,7 +5,6 @@ set -u
 
 STAGE="${HYPERLINUX_STAGE:-/data/local/tmp/hyperlinux}"
 ROOTFS="$STAGE/rootfs"
-LOG_DIR="$STAGE/logs"
 COOLDOWN_FILE="$STAGE/markers/last-return"
 MIN_COOLDOWN="${HYPERLINUX_COOLDOWN:-180}"
 CMD="${1:-check}"

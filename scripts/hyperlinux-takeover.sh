@@ -38,6 +38,7 @@
 #   HYPERLINUX_FORCE_8BIT=1           Prefer 8-bit XR24 LINEAR scanout (default 0; experimental/tested separately)
 #   HYPERLINUX_XWAYLAND=1            Start Xwayland for X11 apps (default 0 while isolating stability; Wayland apps work without it)
 #   HYPERLINUX_DPMS_CYCLE=1          Run startup wlopm DPMS off/on band fix (default 0 until validated)
+#   HYPERLINUX_PRE_DPMS=1            Experimental: power off DSI-1 via DRM before Denial starts so its first power-on is the cycle (no visible flicker)
 #   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
 #   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
 #   HYPERLINUX_HANKKICK=0           Disable kernel hang_detect heartbeat helper during session (default 1)
@@ -525,6 +526,7 @@ cmd_start() {
     HYPERLINUX_KEEP_FRAMEWORK="${HYPERLINUX_KEEP_FRAMEWORK:-0}" \
     HYPERLINUX_FREEZE_TELEPHONY="${HYPERLINUX_FREEZE_TELEPHONY:-0}" \
     HYPERLINUX_FREEZE_FRAMEWORK="${HYPERLINUX_FREEZE_FRAMEWORK:-0}" \
+    HYPERLINUX_PRE_DPMS="${HYPERLINUX_PRE_DPMS:-0}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -813,6 +815,29 @@ cleanup_network() {
   if [ "${HYPERLINUX_NETWORK:-1}" = 1 ] && [ -x "$NETWORK_BIN" ]; then
     "$NETWORK_BIN" --cleanup "$STAGE" "$R" >>"$STAGE/logs/network.log" 2>&1 ||
       log "network: cleanup helper failed"
+  fi
+}
+
+# Experimental: cycle the panel before Denial shows UI. With SF/composer
+# stopped there is no DRM master, so modetest can set the DSI-1 connector's
+# DPMS property to Off; Denial's normal startup then powers it on fresh,
+# making the off/on cycle happen while the screen is still black instead of
+# flickering after the desktop appears.
+pre_denial_dpms() {
+  [ "${HYPERLINUX_PRE_DPMS:-0}" = 1 ] || return 0
+  [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || return 0
+  [ -x "$R/usr/bin/modetest" ] || { log "display: modetest missing; skipping pre-Denial DPMS"; return 0; }
+  _cl=$(chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm -c 2>&1 || true)
+  _cid=$(printf '%s\n' "$_cl" | awk '$1 ~ /^[0-9]+$/ && /DSI-1/ {print $1; exit}')
+  if [ -z "$_cid" ]; then
+    log "display: pre-DPMS could not find DSI-1 connector; skipping"
+    return 0
+  fi
+  log "display: pre-DPMS powering off DSI-1 connector $_cid before Denial starts"
+  if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root /usr/bin/modetest -M msm -w "$_cid:DPMS:3"       >"$STAGE/logs/pre-dpms.log" 2>&1; then
+    log "display: pre-DPMS off accepted (panel dark until Denial powers on)"
+  else
+    log "display: pre-DPMS modetest off failed (see logs/pre-dpms.log)"
   fi
 }
 
@@ -1329,6 +1354,7 @@ cmd_run() {
   start_network_dbus
   setup_chroot_udev
   start_camera_bridge
+  pre_denial_dpms
   start_denial
   cycle_display_power
   # Diagnostic runs after the display is up so dead-network timeouts never

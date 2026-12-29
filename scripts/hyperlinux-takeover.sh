@@ -472,6 +472,7 @@ apply_demura() {
   fi
   if "$_dbin" --apply "$STAGE/logs/calib.bin" "$STAGE/logs/hfc.bin" "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1; then
     DEMURA_PLANES=$(grep -m1 '^HYPERLINUX_DEMURA_PLANES=' "$STAGE/logs/demura.env" 2>/dev/null | cut -d= -f2-)
+    [ -n "$DEMURA_PLANES" ] && DEMURA_ACTIVE=1
     log "demura: calibration/HFC attached before Denial start (hidden planes=${DEMURA_PLANES:-none})"
   else
     log "demura: apply failed; continuing without demura (see logs/demura.log)"
@@ -479,6 +480,7 @@ apply_demura() {
 }
 
 cleanup_demura() {
+  DEMURA_ACTIVE=0
   _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
   if [ ! -f "$STAGE/logs/demura.env" ]; then
     DEMURA_PLANES=""
@@ -861,6 +863,8 @@ cmd_run() {
   CHORD_RESTARTS=0
   CAMERA_PID=""
   DEMURA_PLANES=""
+  DEMURA_ACTIVE=0
+  DEMURA_RETRY=0
   UI_STOPPED=0
   RESTORING=0
   log "takeover supervisor $VERSION starting (pid $$, stage $STAGE, mode=${HYPERLINUX_MODE:-denial})"
@@ -945,8 +949,21 @@ cmd_run() {
     fi
     if ! kill -0 "$SESSION_PID" 2>/dev/null; then
       wait "$SESSION_PID" 2>/dev/null
-      log "session exited with status $?"
+      _st=$?
+      log "session exited with status $_st"
       SESSION_PID=""
+      _now=$(date +%s 2>/dev/null || echo 0)
+      if [ "$_st" != 0 ] && [ "${DEMURA_ACTIVE:-0}" = 1 ] && [ "${DEMURA_RETRY:-0}" = 0 ] &&
+         [ "$_now" -gt 0 ] && [ "$_session_start" -gt 0 ] &&
+         [ $((_now - _session_start)) -lt 30 ]; then
+        log "demura: Denial failed quickly with HFC attached; cleaning demura and retrying once without it"
+        cleanup_demura
+        DEMURA_RETRY=1
+        start_denial
+        cycle_display_power
+        _session_start=$(date +%s 2>/dev/null || echo 0)
+        continue
+      fi
       break
     fi
     if [ "${HYPERLINUX_SESSION_TIMEOUT:-0}" -gt 0 ] 2>/dev/null; then

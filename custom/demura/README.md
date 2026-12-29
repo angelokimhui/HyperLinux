@@ -11,19 +11,26 @@ relay code (MIT, same author) for HyperLinux:
   read-only snapshot of the live HyperOS composer CRTC calibration properties
   and active HFC framebuffer/plane descriptors. Run before stopping HyperOS.
 - `hyperlinux-demura --apply CALIB.bin HFC.bin DEMURA.env`
-  run after HyperOS display services are stopped and before Denial starts:
-  creates an HFC framebuffer from the snapshot, then attaches the HFC skip
-  planes + calibration CRTC properties in one `TEST_ONLY`-checked atomic
-  commit. It writes `HYPERLINUX_DEMURA_PLANES=<ids>` to `DEMURA.env` and exits
-  (the kernel keeps the framebuffer/planes; closing the fd drops DRM master).
+  run after HyperOS display services are stopped and before Denial starts.
+  It mirrors the Hyper-iOS SDE handshake: reset the connector/CRTC and detach
+  planes left by HyperOS, commit the mode alone, then attach a full-panel
+  primary plane + the HFC skip planes + the calibration CRTC properties in
+  one `TEST_ONLY`-checked atomic commit. SDE only validates the demura
+  skip-blend geometry when a primary plane is in that attach commit, so the
+  helper tries plane 129 first (the plane Denial uses) and then other usable
+  primary planes. A holder child keeps the DRM fd/framebuffers alive while
+  releasing DRM master to Denial. It writes `HYPERLINUX_DEMURA_PLANES=<ids>`,
+  `HYPERLINUX_DEMURA_PRIMARY_PLANE`, and framebuffer ids to `DEMURA.env`.
 - The supervisor passes `HYPERLINUX_DEMURA_PLANES` into the chroot; the
   patched Denial `drm` crate hides those plane IDs from its plane pool so
   `release_inherited_planes`, overlays and plane-color never reset or reuse
   the HFC planes. Denial's primary-plane commits then leave the HFC planes and
   CRTC calibration properties attached.
 - `hyperlinux-demura --cleanup DEMURA.env` runs after Denial stops and before
-  HyperOS display services restart: it detaches the HFC skip planes and
-  removes the HFC framebuffer so nothing stale remains for SurfaceFlinger.
+  HyperOS display services restart: it detaches the HFC skip planes and the
+  held primary plane and removes the HFC/black framebuffers so nothing stale
+  remains for SurfaceFlinger. The session holder normally does this on
+  SIGTERM; `--cleanup` is the fallback if the holder died.
 
 Snapshots are taken fresh on every takeover (never hardcoded). Set
 `HYPERLINUX_DEMURA=0` to disable the helper for a session.

@@ -71,6 +71,7 @@
 #define DRM_IOCTL_MODE_ATOMIC HIO_IOWR(0xBC, struct drm_mode_atomic)
 #define DRM_IOCTL_MODE_CREATEPROPBLOB HIO_IOWR(0xBD, struct drm_mode_create_blob)
 #define DRM_IOCTL_MODE_DESTROYPROPBLOB HIO_IOWR(0xBE, struct drm_mode_destroy_blob)
+#define DRM_IOCTL_MODE_RMFB HIO_IOWR(0xAF, uint32_t)
 
 #define DRM_CLIENT_CAP_UNIVERSAL_PLANES 2
 #define DRM_CLIENT_CAP_ATOMIC 3
@@ -3040,6 +3041,90 @@ static int demura_apply(const char* calib_path, const char* hfc_path, const char
   return 0;
 }
 
+
+// Detach the pre-attached HFC skip planes and remove their framebuffer before
+// HyperOS display services restart. Reads DEMURA.env written by --apply.
+static int demura_cleanup(const char* env_path) {
+  if (!env_path || !env_path[0]) return 0;
+  FILE* f = fopen(env_path, "r");
+  if (!f) {
+    fprintf(stderr, "demura-cleanup: no env file %s; nothing to clear\n", env_path);
+    return 0;
+  }
+  char line[512];
+  uint32_t plane_ids[8];
+  int nplanes = 0;
+  uint32_t hfc_fb = 0;
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "HYPERLINUX_DEMURA_PLANES=", 25) == 0) {
+      char* p = line + 25;
+      while (*p && nplanes < 8) {
+        char* comma = strchr(p, ',');
+        if (comma) *comma = 0;
+        int id = atoi(p);
+        if (id > 0) plane_ids[nplanes++] = (uint32_t)id;
+        if (!comma) break;
+        p = comma + 1;
+      }
+    } else if (strncmp(line, "HYPERLINUX_DEMURA_HFC_FB=", 25) == 0) {
+      int id = atoi(line + 25);
+      if (id > 0) hfc_fb = (uint32_t)id;
+    }
+  }
+  fclose(f);
+  if (nplanes == 0 && hfc_fb == 0) return 0;
+
+  int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+  if (fd < 0) {
+    fprintf(stderr, "demura-cleanup: open card0 failed: %s\n", strerror(errno));
+    return 1;
+  }
+  struct drm_set_client_cap cap;
+  cap.capability = DRM_CLIENT_CAP_UNIVERSAL_PLANES; cap.value = 1;
+  xioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, &cap);
+  cap.capability = DRM_CLIENT_CAP_ATOMIC; cap.value = 1;
+  xioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, &cap);
+  if (xioctl(fd, DRM_IOCTL_SET_MASTER, 0) < 0) {
+    fprintf(stderr, "demura-cleanup: SET_MASTER failed: %s\n", strerror(errno));
+    close(fd);
+    return 1;
+  }
+  AtomicArrays a;
+  aa_reset(&a);
+  int ok = 1;
+  for (int i = 0; i < nplanes; i++) {
+    DProp props[64];
+    int np = get_obj_props(fd, plane_ids[i], DRM_MODE_OBJECT_PLANE, props, 64);
+    if (np <= 0) { ok = 0; continue; }
+    DProp* fb = prop_find(props, np, "FB_ID");
+    DProp* crtc = prop_find(props, np, "CRTC_ID");
+    if (!fb || !crtc) { ok = 0; continue; }
+    uint32_t pp[2] = { fb->id, crtc->id };
+    uint64_t vv[2] = { 0, 0 };
+    if (!aa_obj(&a, plane_ids[i], 2, pp, vv)) ok = 0;
+  }
+  if (ok && a.no > 0) {
+    if (xioctl(fd, DRM_IOCTL_MODE_ATOMIC, &(struct drm_mode_atomic){
+          .flags = DRM_MODE_ATOMIC_ALLOW_MODESET,
+          .count_objs = (uint32_t)a.no,
+          .objs_ptr = (uintptr_t)a.objs,
+          .count_props_ptr = (uintptr_t)a.counts,
+          .props_ptr = (uintptr_t)a.props,
+          .prop_values_ptr = (uintptr_t)a.vals }) < 0) {
+      fprintf(stderr, "demura-cleanup: plane detach failed: %s\n", strerror(errno));
+      ok = 0;
+    }
+  }
+  if (hfc_fb) {
+    uint32_t fb_id = hfc_fb;
+    if (xioctl(fd, DRM_IOCTL_MODE_RMFB, &fb_id) < 0)
+      fprintf(stderr, "demura-cleanup: RMFB %u failed: %s\n", hfc_fb, strerror(errno));
+  }
+  close(fd);
+  if (ok) fprintf(stderr, "demura-cleanup: detached %d HFC planes and removed fb=%u\n", nplanes, hfc_fb);
+  return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
   const char* stage = "/data/local/tmp/hyperios";
   const char* save_calib_path = NULL;
@@ -3049,6 +3134,7 @@ int main(int argc, char** argv) {
   const char* apply_calib_path = NULL;
   const char* apply_hfc_path = NULL;
   const char* apply_env_path = NULL;
+  const char* cleanup_env_path = NULL;
   const char* battery_socket = NULL;
   int port = 27042;
   int check = 0;
@@ -3067,15 +3153,17 @@ int main(int argc, char** argv) {
       apply_hfc_path = argv[++i];
       apply_env_path = argv[++i];
     }
+    else if (!strcmp(argv[i], "--cleanup") && i + 1 < argc) cleanup_env_path = argv[++i];
     else if (!strcmp(argv[i], "--battery-bridge") && i + 1 < argc) battery_socket = argv[++i];
     else {
-      fprintf(stderr, "usage: %s [--stage DIR] [--port N] [--connect-timeout SEC] [--calib FILE] [--hfc FILE] [--check] [--save-calib FILE] [--save-hfc FILE] [--apply CALIB HFC ENVFILE] [--battery-bridge UNIX_SOCKET]\n", argv[0]);
+      fprintf(stderr, "usage: %s [--stage DIR] [--port N] [--connect-timeout SEC] [--calib FILE] [--hfc FILE] [--check] [--save-calib FILE] [--save-hfc FILE] [--apply CALIB HFC ENVFILE] [--cleanup ENVFILE] [--battery-bridge UNIX_SOCKET]\n", argv[0]);
       return 2;
     }
   }
   if (battery_socket) {
     return battery_bridge_main(battery_socket);
   }
+  if (cleanup_env_path) return demura_cleanup(cleanup_env_path);
   if (apply_calib_path || apply_hfc_path) {
     return demura_apply(apply_calib_path, apply_hfc_path, apply_env_path);
   }

@@ -21,6 +21,9 @@ relay code (MIT, same author) for HyperLinux:
   `release_inherited_planes`, overlays and plane-color never reset or reuse
   the HFC planes. Denial's primary-plane commits then leave the HFC planes and
   CRTC calibration properties attached.
+- `hyperlinux-demura --cleanup DEMURA.env` runs after Denial stops and before
+  HyperOS display services restart: it detaches the HFC skip planes and
+  removes the HFC framebuffer so nothing stale remains for SurfaceFlinger.
 
 Snapshots are taken fresh on every takeover (never hardcoded). Set
 `HYPERLINUX_DEMURA=0` to disable the helper for a session.

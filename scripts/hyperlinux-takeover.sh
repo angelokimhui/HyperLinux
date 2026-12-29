@@ -444,6 +444,20 @@ apply_demura() {
   fi
 }
 
+cleanup_demura() {
+  _dbin="$STAGE/custom/demura/bin/hyperlinux-demura"
+  if [ ! -x "$_dbin" ] || [ ! -f "$STAGE/logs/demura.env" ]; then
+    DEMURA_PLANES=""
+    return 0
+  fi
+  if "$_dbin" --cleanup "$STAGE/logs/demura.env" >>"$STAGE/logs/demura.log" 2>&1; then
+    log "demura: detached HFC skip planes/framebuffer before HyperOS restart"
+  else
+    log "demura: cleanup failed; HyperOS display restart will reset planes (see logs/demura.log)"
+  fi
+  DEMURA_PLANES=""
+}
+
 log_network_state() {
   _label="$1"
   _log="$STAGE/logs/network.log"
@@ -646,6 +660,7 @@ restore_hyperos() {
   log "restoring HyperOS..."
   rm -f "$RETURN_FILE" 2>/dev/null || true
   stop_session
+  cleanup_demura
   umount_rootfs
   if [ "${UI_STOPPED:-0}" = 1 ]; then
     if start_hyperos_ui; then
@@ -800,6 +815,7 @@ recover_hyperos_ui() {
     case "$_p" in ''|*[!0-9]*) continue ;; esac
     kill -KILL "$_p" 2>/dev/null || true
   done
+  cleanup_demura
   umount_rootfs
   if start_hyperos_ui; then
     log_network_state "after-recover"

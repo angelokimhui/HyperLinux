@@ -45,10 +45,22 @@ without a Linux-visible default route and DNS.
   `hyperlinux-network-status`; after return confirm rule/table removed,
   `wlan0`/`rmnet_data*` routes, `netd`, `wificond`, and `wpa_supplicant` are
   back. On-screen validation is pending after the next guarded session.
-- **Optional later:** run NetworkManager/ModemManager on an abstract Wi-Fi link
-  or bridge wpa_supplicant control commands into Denial's quick tiles; current
-  bridge keeps Linux internet + status working without disturbing Android's
-  live Wi-Fi association.
+- **Denial status bridge (Wi-Fi + SIM):** Denial Mobile reads
+  `org.freedesktop.NetworkManager` for Wi-Fi/connectivity and `org.dmail` (or
+  ModemManager) for cellular/SIM. The chroot has no real NetworkManager/Modem,
+  so the supervisor starts a private system `dbus-daemon` plus
+  [`custom/rootfs/hyperlinux-network-dbus.py`](../custom/rootfs/hyperlinux-network-dbus.py),
+  which serves the NetworkManager manager/device/wireless/AP/settings surface
+  from `wifi.json` and `org.dmail.Modem1/Data1` from `cellular.json`
+  (`HYPERLINUX_NETDBUS=1`, logs `logs/dbus.log`, `logs/network-dbus.log`).
+  Verified on a private bus: both names owned, dmail properties return the
+  selected SIM carrier/technology/signal, and Wi-Fi AP properties decode
+  correctly. Starting/stopping it is wired into the supervisor; on-screen
+  validation pending a session.
+- **Wi-Fi control / SIM SMS-calls:** status and routing are bridged; real
+  NetworkManager control of `wlan0` still conflicts with Android's paused
+  `wpa_supplicant`, and calls/SMS need Android's IMS/telephony stack (see
+  earlier discussion).
 
 ## Camera handover
 

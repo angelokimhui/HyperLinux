@@ -64,5 +64,5 @@ Development scratch stage: `/data/local/tmp/hyperlinux/` on the maintainer's pho
 1. Next session: verify udev/path libinput discovery (pre-takeover `deniald` log shows `New device` for `Xiaomi_Touch_Input_0` and keys), confirm `scale=3.0` layout, and test the new return chord + `HYPERLINUX_SESSION_TIMEOUT` without a hard restart. Touch/scale/return fixes are implemented but not yet re-verified on-screen (no takeovers while the user sleeps).
 2. Verify network handover inside the chroot (`ip addr/route`, DNS resolution) and camera service recovery after return.
 3. Wire the camera helper (`custom/camera/hyperlinux-camera`) to a Linux-side consumer/PipeWire source and add supervisor lifecycle control.
-4. Demura/panel calibration (HFC planes + CRTC properties) in Denial — deferred.
+4. Demura/panel calibration: helper + supervisor pre-attach + Denial hidden-plane patch are implemented; validate on-screen demura with the next guarded session and confirm cleanup restores HyperOS cleanly.
 5. Package rootfs + `mesa-kgsl` + `denial-install` payloads into release artifacts; wire the app's `switch`/`return` controls to the bundled takeover script.

@@ -11,7 +11,8 @@ Alternates if needed: Ubuntu 24.04/26.04 LTS arm64 (same APT repo, heavier), Fed
 
 ## Rootfs plan
 
-- **Location on device:** `/data/local/tmp/hyperlinux/rootfs` (compressed tarball cached in the repo's release or built in CI).
+- **Location on device:** `/data/local/tmp/hyperlinux/rootfs` — plain userdata, not a system partition, fully removed with `rm -rf /data/local/tmp/hyperlinux`. Nothing is installed to `/system`, `/vendor` or `/data/adb` (see [safety.md](safety.md)).
+- **Compressed tarball:** cached in the repo's release or built in CI, verified by sha256 before unpacking.
 - **Build:** `mmdebstrap --arch=arm64 --variant=minbase trixie` (or debootstrap) with a small package set; pin the package list and snapshot date; strip docs/caches; output a `.tar.zst` + sha256.
 - **Base packages (initial):**
   - `systemd` (or start with a minimal init + `dbus` + `seatd`), `seatd`, `dbus`, `udev`

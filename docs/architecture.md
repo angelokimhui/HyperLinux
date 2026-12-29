@@ -4,8 +4,9 @@
 
 - **Device:** Xiaomi 15 (`dada`, `24129PN74G`), Snapdragon 8 Elite / SM8750, Adreno 830.
 - **Host kernel:** stock Android GKI kernel (Linux) — used as-is. No kexec, no mainline kernel, no partition writes.
-- **Root:** temporary root, same model as Hyper-iOS; SELinux permissive only where required by the session scripts.
-- **Stage:** `/data/local/tmp/hyperlinux/` (rootfs, config, logs, runtime, markers).
+- **Root:** temporary root, same model as Hyper-iOS; root never persists and no root daemon/module is installed.
+- **No system modification:** nothing outside `/data/local/tmp/hyperlinux/` and volatile runtime state is written. See [safety.md](safety.md) for the full invariant list (no partition/system edits, no `persist.*` writes, SELinux restored on return).
+- **Stage:** `/data/local/tmp/hyperlinux/` (rootfs, config, logs, runtime, markers) — plain userdata, removable with `rm -rf`.
 
 ## Session lifecycle
 
@@ -35,7 +36,9 @@ hyperlinux-takeover.sh return path
 ### Safety rules carried over from Hyper-iOS
 
 - **Never start a second session before the cooldown expires.** Two rapid switch/return cycles triggered Xiaomi RescueParty factory-reset prompts; 3 minutes is the validated minimum, 15 minutes is the conservative default for unattended runs.
-- **Reset only volatile `crashrecovery.*` properties** before HyperOS restarts; do not touch persistent factory-reset state.
+- **Reset only volatile `crashrecovery.*` properties** before HyperOS restarts; never write `persist.*` or other persistent factory-reset state.
+- **Restore runtime state on return:** backlight, temporary frequency floors, SELinux enforcing if toggled, DRM/evdev release — per the return checklist in [safety.md](safety.md).
+- **No system writes, ever:** the session never touches partitions, `/system`, `/vendor`, `/boot`, `/metadata`, or `/data/adb`; a reboot always returns clean stock HyperOS.
 - **Keep `wpa_supplicant` alive** and restore services through zygote's `onrestart` path; `netd` comes back cleanly with it.
 - **All probing is read-only** unless a test is explicitly armed.
 

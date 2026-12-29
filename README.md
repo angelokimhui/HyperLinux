@@ -8,7 +8,7 @@ HyperLinux runs a real Linux userspace directly on the phone's Android GKI kerne
 - The display is owned through DRM/KMS with the SM8750 panel calibration and demura/HFC blocks applied.
 - Touch, power and volume keys come from evdev; the Wi-Fi association is preserved across the switch.
 - **Volume Up + Volume Down (~1.5 s)** returns to HyperOS; the return path restarts init services cleanly and respects the RescueParty cooldown.
-- No partitions are written and the bootloader stays locked.
+- **No system modifications:** no partition writes, no system/vendor edits, no persistent properties, no root persistence. The bootloader stays locked, root stays temporary, and everything session-related lives in `/data/local/tmp/hyperlinux/` or volatile runtime state — see [docs/safety.md](docs/safety.md).
 
 The desktop/phone shell is **[Denial](https://github.com/denialwm/denial)** (Rust/Smithay Wayland compositor with a touch-first mobile shell).
 
@@ -34,6 +34,7 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 
 | Path | Contents |
 | --- | --- |
+| [`docs/safety.md`](docs/safety.md) | Hard invariants: locked bootloader, temporary root, no system modification |
 | [`docs/architecture.md`](docs/architecture.md) | Takeover flow, session layout, display/KMS, GPU, networking, safety rules |
 | [`docs/base-rootfs.md`](docs/base-rootfs.md) | Debian 13 arm64 rootfs + Denial WM package plan |
 | [`scripts/probe-device.sh`](scripts/probe-device.sh) | Read-only device capability probe (kgsl, DRM, namespaces, root) |

@@ -35,8 +35,8 @@
 #   HYPERLINUX_VULKAN_NO_DRM_NODE=0  Disable Stagecraft Vulkan for Turnip kgsl (default 1)
 #   HYPERLINUX_DENIAL_PLANES=off|observe|on  Denial hardware-plane policy (default off; direct scanout artifacts on dada)
 #   HYPERLINUX_DENIAL_NO_RT=1        Disable Denial realtime CPU scheduling (default 1; avoids starving Android/watchdog)
-#   HYPERLINUX_FORCE_8BIT=1           Prefer 8-bit XR24 LINEAR scanout (default 1; 10-bit XR30 LINEAR shows a noise band on dada)
-#   HYPERLINUX_XWAYLAND=0            Do not start Xwayland (default 1: X11 apps such as thunar/mousepad work)
+#   HYPERLINUX_FORCE_8BIT=1           Prefer 8-bit XR24 LINEAR scanout (default 0; experimental/tested separately)
+#   HYPERLINUX_XWAYLAND=1            Start Xwayland for X11 apps (default 0 while isolating stability; Wayland apps work without it)
 set -u
 
 VERSION="0.1.0"
@@ -313,7 +313,7 @@ cmd_start() {
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
     HYPERLINUX_DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
     HYPERLINUX_DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
-    HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-1}" \
+    HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-0}" \
     "$_setsid" sh "$SELF" run </dev/null >>"$LOG_FILE" 2>&1 &
   _i=0
   while [ "$_i" -lt 30 ] && [ ! -f "$SESSION_FILE" ]; do
@@ -346,6 +346,8 @@ mount_rootfs() {
   mount -t devpts devpts "$R/dev/pts" 2>/dev/null || true
   mount -t tmpfs tmpfs "$R/run" 2>/dev/null || true
   chmod 1777 "$R/tmp" 2>/dev/null || true
+  mkdir -p "$R/tmp/.X11-unix" "$R/tmp/.ICE-unix" 2>/dev/null || true
+  chmod 1777 "$R/tmp/.X11-unix" "$R/tmp/.ICE-unix" 2>/dev/null || true
   mkdir -p "$R/run/user/0"
   chmod 700 "$R/run/user/0"
   mkdir -p "$R/root/.config/denial" 2>/dev/null || true
@@ -553,6 +555,7 @@ prepare_network() {
     echo "nameserver 8.8.8.8"
   } > "$R/etc/resolv.conf"
   chmod 0644 "$R/etc/resolv.conf"
+  sync 2>/dev/null || true
   log_network_state "session-start"
 }
 
@@ -607,6 +610,45 @@ start_camera_bridge() {
   log "camera: bridge started pid=$CAMERA_PID (socket $STAGE/logs/camera.sock)"
 }
 
+# One-time startup DPMS off/on through Denial's wlr-output-power-management.
+# On this panel the cold HyperOS->Denial handoff can leave a full-width
+# 20-40px noise band; a DPMS off/on cycle (proven by the 21:03 session, where
+# idle lock powered DSI-1 off and settings reload powered it back on) clears
+# it while keeping the same XR30 scanout path. wlopm is optional; skip if
+# missing.
+cycle_display_power() {
+  [ "${HYPERLINUX_DPMS_CYCLE:-1}" = 1 ] || return 0
+  [ "${HYPERLINUX_MODE:-denial}" = "denial" ] || return 0
+  [ -x "$R/usr/bin/wlopm" ] || { log "display: wlopm missing; skipping startup DPMS cycle"; return 0; }
+  _w=""
+  _i=0
+  while [ "$_i" -lt 80 ]; do
+    kill -0 "$SESSION_PID" 2>/dev/null || return 0
+    _w=$(ls "$R/run/user/0"/wayland-* 2>/dev/null | grep -v '\.lock$' | head -n 1)
+    [ -n "$_w" ] && [ -S "$_w" ] && break
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  [ -n "$_w" ] || { log "display: no Wayland socket; skipping DPMS cycle"; return 0; }
+  _wn=${_w##*/}
+  sleep 2.5
+  kill -0 "$SESSION_PID" 2>/dev/null || return 0
+  if ! chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+      XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY="$_wn" \
+      /usr/bin/wlopm --off DSI-1 >/dev/null 2>&1; then
+    log "display: wlopm power-off failed; skipping DPMS cycle"
+    return 0
+  fi
+  sleep 0.4
+  if ! chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+      XDG_RUNTIME_DIR=/run/user/0 WAYLAND_DISPLAY="$_wn" \
+      /usr/bin/wlopm --on DSI-1 >/dev/null 2>&1; then
+    log "display: wlopm power-on failed"
+    return 0
+  fi
+  log "display: cycled DSI-1 DPMS off/on to clear cold-handoff band"
+}
+
 start_denial() {
   : > "$DENIAL_LOG" 2>/dev/null || true
   # HyperLinux custom Mesa (see custom/mesa): Turnip Vulkan is the only working
@@ -625,7 +667,7 @@ start_denial() {
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
         DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
-        HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-1}" \
+        HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-0}" \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
         /usr/bin/deniald --device /dev/dri/card0 --output-config /root/.config/denial/outputs.conf \
         --software-rendering >>"$DENIAL_LOG" 2>&1 &
@@ -638,7 +680,7 @@ start_denial() {
         HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
         DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
         DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
-        HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-1}" \
+        HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-0}" \
         MESA_LOADER_DRIVER_OVERRIDE=zink \
         VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
         RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
@@ -651,7 +693,7 @@ start_denial() {
   _args="--no-polkit-agent"
   # Xwayland is present in the rootfs and lets X11 apps (thunar, mousepad, ...)
   # run under Denial. Set HYPERLINUX_XWAYLAND=0 to keep the old X-free session.
-  if [ "${HYPERLINUX_XWAYLAND:-1}" != 1 ]; then
+  if [ "${HYPERLINUX_XWAYLAND:-0}" != 1 ]; then
     _args="$_args --no-xwayland"
   fi
   if [ "${HYPERLINUX_SOFTWARE:-0}" = 1 ]; then
@@ -670,7 +712,7 @@ start_denial() {
       HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
       DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
       DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
-      HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-1}" \
+      HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-0}" \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
       DENIAL_SHELL_PROFILE=mobile DENIAL_POLKIT_AGENT=0 \
       RUST_LOG="${HYPERLINUX_RUST_LOG:-denial=info,smithay=warn,smithay::backend::libinput=info}" \
@@ -687,7 +729,7 @@ start_denial() {
       HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
       DENIAL_PLANES="${HYPERLINUX_DENIAL_PLANES:-off}" \
       DENIAL_NO_RT="${HYPERLINUX_DENIAL_NO_RT:-1}" \
-      HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-1}" \
+      HYPERLINUX_FORCE_8BIT="${HYPERLINUX_FORCE_8BIT:-0}" \
       MESA_LOADER_DRIVER_OVERRIDE=zink \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
       DENIAL_DRM_DEVICE=/dev/dri/card0 DENIAL_RENDER_DEVICE=/dev/dri/card0 \
@@ -848,6 +890,7 @@ cmd_run() {
   setup_chroot_udev
   start_camera_bridge
   start_denial
+  cycle_display_power
 
   _session_start=$(date +%s 2>/dev/null || echo 0)
   while :; do

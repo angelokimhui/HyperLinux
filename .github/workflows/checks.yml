@@ -1,0 +1,24 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: |
+          for f in $(find scripts -type f -name '*.sh' 2>/dev/null); do
+            bash -n "$f"
+          done
+      - name: Shellcheck
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            find scripts -type f -name '*.sh' -exec shellcheck -S warning {} +
+          else
+            echo "shellcheck not installed; skipping"
+          fi

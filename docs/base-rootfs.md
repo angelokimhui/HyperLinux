@@ -1,0 +1,38 @@
+# Base rootfs: Debian 13 (trixie) arm64 + Denial
+
+## Why Debian 13
+
+- Denial publishes **first-party signed ARM64 APT packages** for Debian 13 (trixie) — no source build needed to start.
+- Denial binaries are gated to a **glibc ≤ 2.39 baseline**; trixie's glibc 2.41 is fine. (Alpine/musl is not a viable target: Denial's Alpine APKs are x86-64 only and the Flutter engine is glibc-based.)
+- Stable, security-supported, broad arm64 package coverage, standard `systemd`/`logind` that Denial integrates with.
+- Easy to rebuild reproducibly with `mmdebstrap`/`debootstrap --arch=arm64 trixie` or from an official Debian arm64 rootfs tarball.
+
+Alternates if needed: Ubuntu 24.04/26.04 LTS arm64 (same APT repo, heavier), Fedora 44/45 aarch64 (DNF repo, newer stack).
+
+## Rootfs plan
+
+- **Location on device:** `/data/local/tmp/hyperlinux/rootfs` (compressed tarball cached in the repo's release or built in CI).
+- **Build:** `mmdebstrap --arch=arm64 --variant=minbase trixie` (or debootstrap) with a small package set; pin the package list and snapshot date; strip docs/caches; output a `.tar.zst` + sha256.
+- **Base packages (initial):**
+  - `systemd` (or start with a minimal init + `dbus` + `seatd`), `seatd`, `dbus`, `udev`
+  - `libinput`, `libxkbcommon`, `libdrm`, `mesa-utils`/`libegl1`/`libgles2`/`libvulkan1` (later custom Mesa with kgsl)
+  - `fonts-dejavu`, `ca-certificates`, `curl`, `nano`/`vim`, `iproute2`, `resolvconf`
+  - `pipewire`/`wireplumber` and `network-manager` — optional, phase 2
+- **Denial install:**
+  1. Run Denial's signed repository setup (`https://install.denialwm.org`) inside the rootfs (or replicate the pinned keyring + trixie `main` APT source with `Signed-By=/etc/apt/keyrings/denial.asc`).
+  2. `apt update && apt install denial` (pulls the matching `denial-flutter-engine`).
+  3. Pin the Denial version in the image manifest; validate with `denial-session --check`.
+- **Do not install** KDE/Plasma packages or services.
+- **Device identity:** set hostname `hyperlinux`, a normal user (or run the session as root initially), timezone, locale; keep `/etc/machine-id` generated on first boot.
+
+## Session entry
+
+- Bind mounts: `/dev`, `/dev/pts`, `/proc`, `/sys`, `/run` (tmpfs), `/tmp` (tmpfs), `/dev/shm` (tmpfs).
+- Start `seatd` (or systemd if it runs cleanly in the namespace), export `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE=wayland`.
+- Launch `/usr/bin/denial-session` (first bring-up: with software rendering env `DENIAL_NO_VULKAN=1` / `--software-rendering` as needed).
+
+## Open items to validate
+
+- Running systemd in a chroot/namespace on the Android GKI kernel (cgroups, `/run`, logind seats). If fragile, run Denial with `seatd` + D-Bus session without a systemd user manager (supported path).
+- Whether Denial's DRM backend can take over the already-moded card0 with our calibration/HFC commit (see architecture §Display).
+- Mesa version with Adreno 830 (a8xx) support and the kgsl KMD.

@@ -1,0 +1,14 @@
+# build / runtime artifacts
+*.tar.zst
+*.tar.gz
+*.img
+*.raw
+*.log
+rootfs/
+stage/
+out/
+cache/
+
+# editor / OS
+.DS_Store
+*.swp

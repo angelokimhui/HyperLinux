@@ -62,7 +62,7 @@ jobs:
           set -eu
           mkdir -p dist
           sudo rm -rf rootfs/tmp/* rootfs/var/tmp/* rootfs/mnt/host/* 2>/dev/null || true
-          du -sh rootfs buildhost/mesa-kgsl
+          sudo du -sh rootfs buildhost/mesa-kgsl
           sudo tar --numeric-owner -C rootfs -czf dist/hyperlinux-rootfs-arm64.tar.gz .
           tar --owner=0 --group=0 -C buildhost/mesa-kgsl -czf dist/hyperlinux-mesa-kgsl-arm64.tar.gz .
           ls -lh dist

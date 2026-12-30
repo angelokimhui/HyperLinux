@@ -4,9 +4,11 @@
 Android's vendor HAL (android.hardware.bluetooth@aidl-service-qti) owns
 /dev/ttyHS0 and /dev/btpower and downloads the Brahma firmware/userspace
 init while Bluetooth is enabled in HyperOS. HyperLinux stops that HAL without
-powering the controller down (keeping the loaded firmware alive), then attaches
-the kernel HCI UART driver in generic H4 mode at the same 8 Mbaud rate and
-starts BlueZ on the session's private system bus.
+powering the controller down (keeping the loaded firmware alive), then the
+bionic hyperlinux-btattach helper bridges the controller's IBS+H4 UART stream
+to a PTY carrying the kernel's normal H4 line discipline (hci0). This script
+then starts BlueZ on the session's private system bus and asks bluetoothd to
+power the adapter on.
 
 Usage: hyperlinux-bluetooth.py start|stop [LOG_PATH]
 """
@@ -110,9 +112,9 @@ def start(out=None):
     os.makedirs(RUN_DIR, exist_ok=True)
     stop(out, quiet=True)
     # The supervisor's bionic helper (hyperlinux-btattach) sets termios2
-    # BOTHER 8 Mbaud, switches ttyHS0 to N_HCI and attaches the generic H4
-    # protocol using the firmware Android's HAL already downloaded. Wait for
-    # the resulting hci0, then bring up BlueZ and the adapter.
+    # BOTHER 8 Mbaud, handles Qualcomm IBS markers on ttyHS0 and bridges a PTY
+    # carrying N_HCI/H4 using the firmware Android's HAL already downloaded.
+    # Wait for the resulting hci0, then bring up BlueZ and the adapter.
     if not os.path.exists(TTY):
         log(f"bluetooth: {TTY} missing; cannot attach HCI", out)
         return 1

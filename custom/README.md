@@ -12,6 +12,8 @@ seen as `/mnt/host/custom` inside the chroot).
 | [`rootfs/`](rootfs/) | Debian 13 trixie arm64 rootfs provisioning: `provision.sh`, Denial signed-repo setup, `90-hyperlinux.conf` outputs config/drop-in, headless diagnostic |
 | [`return-chord/`](return-chord/) | Static volume-key return monitor (`hyperlinux-return-chord`, bionic/aarch64) built from source: reads `/dev/input/event*` and writes `return.request` after holding Volume Up+Down for 1 s |
 | [`camera/`](camera/) | Android-side Camera2 NDK camera handover helper (`hyperlinux-camera`): lens capabilities + NV12 preview/still bridge over a stage socket (verified `--capabilities` pre-takeover) |
+| [`audio/`](audio/) | Android-side AAudio bridge helper (`hyperlinux-audio-bridge`): reads PipeWire `pipe-tunnel` FIFO (`/run/hyperlinux/audio.pcm`) and streams S16 stereo 48 kHz through AudioFlinger/AudioReach to the cs35l43 speaker amps. Needed because the downstream ALSA card is control-only (dummy CPU DAIs, no DMA) |
+| [`bluetooth/`](bluetooth/) | IBS/H4 UART bridge (`hyperlinux-btattach`): raw `ttyHS0` at 8 Mbaud (BOTHER + CRTSCTS) ↔ PTY with kernel `N_HCI`/H4, handling Qualcomm IBS `0xFD/0xFE/0xFC` markers that generic H4 rejects (`-84`). Creates `hci0` for BlueZ |
 | [`demura/`](demura/) | Panel demura helper (`hyperlinux-demura`): snapshots live HyperOS calibration/HFC skip-blending planes and pre-attaches them before Denial starts (adapts Hyper-iOS MIT panel relay; `--apply` added) |
 
 ## What is patched / custom-built

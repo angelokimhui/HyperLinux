@@ -1,0 +1,6 @@
+#!/system/bin/sh
+# Wrapper: Termux clang adds the Termux lib dir to RUNPATH; use the phone's
+# Android AAudio library from /system/lib64 instead.
+dir=${0%/*}
+case "$dir" in "$0") dir=. ;; esac
+exec env LD_LIBRARY_PATH=/system/lib64 "$dir/hyperlinux-audio-bridge.bin" "$@"

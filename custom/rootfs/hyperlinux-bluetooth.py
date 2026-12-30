@@ -120,19 +120,6 @@ def start(out=None):
         log("bluetooth: hci0 did not appear after hyperlinux-btattach", out)
         return 1
     log("bluetooth: hci0 present", out)
-    # Bring the controller up before bluetoothd starts so BlueZ sees a powered
-    # adapter (btmgmt talks directly to the kernel mgmt channel).
-    if os.path.exists(BTMGMT):
-        try:
-            subprocess.run(
-                [BTMGMT, "--index", "0", "power", "on"],
-                stdin=subprocess.DEVNULL,
-                stdout=out if out is not None else subprocess.DEVNULL,
-                stderr=out if out is not None else subprocess.DEVNULL,
-                timeout=8,
-            )
-        except Exception as e:
-            log(f"bluetooth: btmgmt power on failed: {e}", out)
     try:
         d = subprocess.Popen(
             [BLUETOOTHD, "-n"],
@@ -147,6 +134,23 @@ def start(out=None):
         log(f"bluetooth: bluetoothd pid={d.pid}", out)
     except Exception as e:
         log(f"bluetooth: bluetoothd launch failed: {e}", out)
+        return 0
+    # Ask bluetoothd (not a second mgmt client) to power the adapter on; run
+    # asynchronously so HCI setup over the IBS bridge does not delay Denial.
+    bctl = "/usr/bin/bluetoothctl"
+    if os.path.exists(bctl):
+        try:
+            p = subprocess.Popen(
+                ["timeout", "25", bctl, "power", "on"],
+                stdin=subprocess.DEVNULL,
+                stdout=out if out is not None else subprocess.DEVNULL,
+                stderr=out if out is not None else subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+            log(f"bluetooth: adapter power on requested pid={p.pid}", out)
+        except Exception as e:
+            log(f"bluetooth: adapter power on failed to start: {e}", out)
     return 0
 
 

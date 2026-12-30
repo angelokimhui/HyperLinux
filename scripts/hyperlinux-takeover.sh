@@ -333,6 +333,7 @@ SESSION_DBUS_PID=""
 AUDIO_PIPEWIRE_PID=""
 AUDIO_WIREPLUMBER_PID=""
 AUDIO_PULSE_PID=""
+AUDIO_BRIDGE_PID=""
 BT_TAKEOVER=0
 BT_HCI_PID=""
 
@@ -524,7 +525,9 @@ start_bluetooth() {
     return 0
   fi
   mkdir -p "$STAGE/logs"
-  setsid "$_bbin" --tty /dev/ttyHS0 --baud 8000000 >"$STAGE/logs/bluetooth-hci.log" 2>&1 &
+  _bverbose=""
+  [ "${HYPERLINUX_BT_VERBOSE:-0}" = 1 ] && _bverbose="--verbose"
+  setsid "$_bbin" --tty /dev/ttyHS0 --baud 8000000 $_bverbose >"$STAGE/logs/bluetooth-hci.log" 2>&1 &
   BT_HCI_PID=$!
   _i=0
   while [ "$_i" -lt 40 ]; do
@@ -571,11 +574,17 @@ cleanup_bluetooth() {
     _bf="$R/usr/local/lib/hyperlinux/bluetooth-takeover.py"
     if [ -f "$_bf" ]; then
       chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
-        /usr/bin/python3 "$_bf" stop /mnt/host/logs/bluetooth.log \
+        /usr/bin/python3 /usr/local/lib/hyperlinux/bluetooth-takeover.py stop /mnt/host/logs/bluetooth.log \
         >/dev/null 2>>"$STAGE/logs/bluetooth.log" || true
     fi
     if [ -n "${BT_HCI_PID:-}" ]; then
       kill -TERM "$BT_HCI_PID" 2>/dev/null || true
+      _i=0
+      while [ "$_i" -lt 15 ] && kill -0 "$BT_HCI_PID" 2>/dev/null; do
+        sleep 0.1
+        _i=$((_i + 1))
+      done
+      kill -KILL "$BT_HCI_PID" 2>/dev/null || true
       wait "$BT_HCI_PID" 2>/dev/null || true
       BT_HCI_PID=""
     fi
@@ -591,8 +600,23 @@ start_audio() {
     log "audio: PipeWire/WirePlumber/PipeWire-Pulse missing in rootfs; skipping"
     return 0
   fi
-  mkdir -p "$R/run/user/0/pulse"
+  mkdir -p "$R/run/user/0/pulse" "$R/run/hyperlinux" "$R/etc/pipewire/pipewire.conf.d"
   chmod 700 "$R/run/user/0" "$R/run/user/0/pulse" 2>/dev/null || true
+  chmod 0755 "$R/run/hyperlinux" 2>/dev/null || true
+  rm -f "$R/run/hyperlinux/audio.pcm" 2>/dev/null || true
+  _bridge=0
+  if [ "${HYPERLINUX_AUDIO_BRIDGE:-1}" = 1 ] &&
+     [ -x "$STAGE/custom/audio/bin/hyperlinux-audio-bridge" ] &&
+     [ -f "$STAGE/custom/rootfs/99-hyperlinux-audio-bridge.conf" ]; then
+    cp "$STAGE/custom/rootfs/99-hyperlinux-audio-bridge.conf" \
+      "$R/etc/pipewire/pipewire.conf.d/99-hyperlinux-audio-bridge.conf" 2>/dev/null && _bridge=1
+  fi
+  if [ "$_bridge" = 0 ]; then
+    rm -f "$R/etc/pipewire/pipewire.conf.d/99-hyperlinux-audio-bridge.conf" 2>/dev/null || true
+    if [ "${HYPERLINUX_AUDIO_BRIDGE:-1}" = 1 ]; then
+      log "audio: AAudio bridge helper/config missing; speaker bridge disabled"
+    fi
+  fi
   : > "$STAGE/logs/pipewire.log" 2>/dev/null || true
   : > "$STAGE/logs/wireplumber.log" 2>/dev/null || true
   : > "$STAGE/logs/pipewire-pulse.log" 2>/dev/null || true
@@ -622,9 +646,49 @@ start_audio() {
   else
     log "audio: PipeWire failed to stay running (see logs/pipewire.log)"
   fi
+  if [ "$_bridge" = 1 ]; then
+    _i=0
+    while [ "$_i" -lt 30 ] && [ ! -p "$R/run/hyperlinux/audio.pcm" ]; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    if [ -n "${AUDIO_BRIDGE_PID:-}" ] && kill -0 "$AUDIO_BRIDGE_PID" 2>/dev/null; then
+      log "audio: Android AAudio bridge already running pid=$AUDIO_BRIDGE_PID"
+    elif [ -p "$R/run/hyperlinux/audio.pcm" ]; then
+      : > "$STAGE/logs/audio-bridge.log" 2>/dev/null || true
+      setsid "$STAGE/custom/audio/bin/hyperlinux-audio-bridge" \
+        "$R/run/hyperlinux/audio.pcm" </dev/null >>"$STAGE/logs/audio-bridge.log" 2>&1 &
+      AUDIO_BRIDGE_PID=$!
+      log "audio: started Android AAudio bridge pid=$AUDIO_BRIDGE_PID (late; framework already frozen)"
+    else
+      log "audio: pipe-tunnel FIFO missing; Android audio bridge not started"
+    fi
+    _i=0
+    while [ "$_i" -lt 20 ]; do
+      if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+          XDG_RUNTIME_DIR=/run/user/0 \
+          /usr/bin/pw-metadata -n default 0 default.configured.audio.sink \
+          '{ "name": "hyperlinux_android_out" }' >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+  fi
 }
 
 stop_audio() {
+  if [ -n "${AUDIO_BRIDGE_PID:-}" ]; then
+    kill -TERM "$AUDIO_BRIDGE_PID" 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 20 ] && kill -0 "$AUDIO_BRIDGE_PID" 2>/dev/null; do
+      sleep 0.1
+      _i=$((_i + 1))
+    done
+    kill -KILL "$AUDIO_BRIDGE_PID" 2>/dev/null || true
+    wait "$AUDIO_BRIDGE_PID" 2>/dev/null || true
+    AUDIO_BRIDGE_PID=""
+  fi
   for _ap in "${AUDIO_PULSE_PID:-}" "${AUDIO_WIREPLUMBER_PID:-}" "${AUDIO_PIPEWIRE_PID:-}"; do
     case "$_ap" in ''|*[!0-9]*) continue ;; esac
     kill -TERM "$_ap" 2>/dev/null || true
@@ -633,6 +697,71 @@ stop_audio() {
   AUDIO_PULSE_PID=""
   AUDIO_WIREPLUMBER_PID=""
   AUDIO_PIPEWIRE_PID=""
+}
+
+# Open the Android AAudio stream before freezing system_server: AudioPolicy /
+# AudioTrack setup can block on frozen framework services.  The helper then
+# waits for PipeWire's FIFO to appear after mount_rootfs/start_audio.
+start_audio_bridge_early() {
+  [ "${HYPERLINUX_AUDIO:-0}" = 1 ] || return 0
+  [ "${HYPERLINUX_AUDIO_BRIDGE:-1}" = 1 ] || return 0
+  _bbin="$STAGE/custom/audio/bin/hyperlinux-audio-bridge"
+  if [ ! -x "$_bbin" ] || [ ! -f "$STAGE/custom/rootfs/99-hyperlinux-audio-bridge.conf" ]; then
+    log "audio-bridge: helper/config missing; Android speaker bridge disabled"
+    return 0
+  fi
+  : > "$STAGE/logs/audio-bridge.log" 2>/dev/null || true
+  setsid "$_bbin" "$R/run/hyperlinux/audio.pcm" </dev/null >>"$STAGE/logs/audio-bridge.log" 2>&1 &
+  AUDIO_BRIDGE_PID=$!
+  _i=0
+  while [ "$_i" -lt 40 ]; do
+    grep -q "aaudio: opened" "$STAGE/logs/audio-bridge.log" 2>/dev/null && break
+    kill -0 "$AUDIO_BRIDGE_PID" 2>/dev/null || break
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  if grep -q "aaudio: opened" "$STAGE/logs/audio-bridge.log" 2>/dev/null; then
+    log "audio-bridge: AAudio stream opened before framework freeze (pid=$AUDIO_BRIDGE_PID)"
+  else
+    log "audio-bridge: AAudio stream did not open early (see logs/audio-bridge.log)"
+  fi
+}
+
+# The Android stream volume (0..150 on HyperOS) scales everything AAudio
+# writes, so a low media volume makes the Linux bridge nearly silent.  Raise
+# it only for the session while framework services are still alive and save
+# the original value for restore once HyperOS is back.
+prepare_media_volume() {
+  [ "${HYPERLINUX_AUDIO:-0}" = 1 ] || return 0
+  [ "${HYPERLINUX_AUDIO_BRIDGE:-1}" = 1 ] || return 0
+  command -v cmd >/dev/null 2>&1 || return 0
+  _cur=$(cmd audio get-stream-volume 3 2>/dev/null | sed -n 's/.*->[[:space:]]*\([0-9][0-9]*\).*/\1/p' | tail -n 1)
+  _max=$(cmd audio get-max-volume 3 2>/dev/null | sed -n 's/.*->[[:space:]]*\([0-9][0-9]*\).*/\1/p' | tail -n 1)
+  case "$_cur" in ''|*[!0-9]*) log "audio-bridge: could not read Android media volume; leaving unchanged"; return 0 ;; esac
+  case "$_max" in ''|*[!0-9]*) _max=150 ;; esac
+  _want="${HYPERLINUX_MEDIA_VOLUME:-90}"
+  case "$_want" in ''|*[!0-9]*) _want=90 ;; esac
+  [ "$_want" -gt "$_max" ] && _want="$_max"
+  if [ "$_cur" -lt "$_want" ]; then
+    printf '%s\n' "$_cur" > "$STAGE/logs/media-volume.orig" 2>/dev/null || true
+    cmd audio set-volume 3 "$_want" >/dev/null 2>&1 || true
+    log "audio-bridge: Android media volume raised $_cur -> $_want (max $_max) for session"
+  else
+    rm -f "$STAGE/logs/media-volume.orig" 2>/dev/null || true
+    log "audio-bridge: Android media volume $_cur (max $_max) already usable"
+  fi
+}
+
+restore_media_volume() {
+  _f="$STAGE/logs/media-volume.orig"
+  [ -f "$_f" ] || return 0
+  _orig=$(tr -d ' \t\r\n' < "$_f" 2>/dev/null || true)
+  rm -f "$_f" 2>/dev/null || true
+  case "$_orig" in ''|*[!0-9]*) return 0 ;; esac
+  if command -v cmd >/dev/null 2>&1; then
+    cmd audio set-volume 3 "$_orig" >/dev/null 2>&1 || true
+    log "audio-bridge: restored Android media volume to $_orig"
+  fi
 }
 
 COOLDOWN_FILE="$STAGE/markers/last-return"
@@ -1550,6 +1679,7 @@ restore_hyperos() {
       echo b > /proc/sysrq-trigger 2>/dev/null || true
     fi
   fi
+  restore_media_volume
   stop_hangkick
   rm -f "$SESSION_FILE" "$PID_FILE" "$RETURN_FILE" "$OK_FILE" 2>/dev/null || true
   _now=$(date +%s 2>/dev/null || echo 0)
@@ -1578,6 +1708,7 @@ cmd_run() {
   AUDIO_PIPEWIRE_PID=""
   AUDIO_WIREPLUMBER_PID=""
   AUDIO_PULSE_PID=""
+  AUDIO_BRIDGE_PID=""
   BT_TAKEOVER=0
   BT_HCI_PID=""
   DEMURA_PLANES=""
@@ -1617,6 +1748,10 @@ cmd_run() {
   prepare_bluetooth
   start_hangkick
   save_demura_snapshot
+  # Prepare Android media volume and open AudioTrack/AAudio while HyperOS
+  # framework services are still alive.
+  prepare_media_volume
+  start_audio_bridge_early
   # Arm the return chord before stopping anything so it is live immediately.
   start_return_chord
   if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ]; then

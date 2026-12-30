@@ -24,4 +24,12 @@ ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf
 ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-asoc-snd.conf
 ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-card.conf
 ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-car.conf
+# The downstream SM8750 ALSA card is control-only (dummy CPU DAIs, no DMA).
+# PipeWire sends the default sink to a FIFO consumed by the Android-side
+# AAudio bridge helper, which streams through AudioReach to the cs35l43 amps.
+if [ -f /mnt/host/custom/rootfs/99-hyperlinux-audio-bridge.conf ]; then
+  mkdir -p /etc/pipewire/pipewire.conf.d
+  cp /mnt/host/custom/rootfs/99-hyperlinux-audio-bridge.conf \
+    /etc/pipewire/pipewire.conf.d/99-hyperlinux-audio-bridge.conf
+fi
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || true

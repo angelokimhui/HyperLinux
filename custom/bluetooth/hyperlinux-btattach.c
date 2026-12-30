@@ -49,10 +49,12 @@ int main(int argc, char **argv) {
   const char *tty = "/dev/ttyHS0";
   unsigned int baud = 8000000;
   int probe = 0;
+  int send_reset = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--tty") && i + 1 < argc) tty = argv[++i];
     else if (!strcmp(argv[i], "--baud") && i + 1 < argc) baud = (unsigned)strtoul(argv[++i], NULL, 10);
     else if (!strcmp(argv[i], "--probe")) probe = 1;
+    else if (!strcmp(argv[i], "--send-reset")) send_reset = 1;
     else if (!strcmp(argv[i], "--help")) {
       fprintf(stderr, "usage: %s [--tty PATH] [--baud RATE] [--probe]\n", argv[0]);
       return 0;
@@ -100,6 +102,12 @@ int main(int argc, char **argv) {
     int fl = fcntl(fd, F_GETFL, 0);
     if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     tcflush(fd, TCIFLUSH);
+    if (send_reset) {
+      const unsigned char rst[4] = {0x01, 0x03, 0x0c, 0x00};
+      ssize_t w = write(fd, rst, sizeof rst);
+      fprintf(stderr, "btattach: probe wrote HCI_Reset (%zd bytes)\n", w);
+      usleep(100000);
+    }
     unsigned char buf[512];
     size_t total = 0;
     for (int i = 0; i < 40 && total < sizeof buf; i++) {

@@ -39,7 +39,9 @@
 #   HYPERLINUX_XWAYLAND=1            Start Xwayland for X11 apps (default 0 while isolating stability; Wayland apps work without it)
 #   HYPERLINUX_DPMS_CYCLE=1          Run startup wlopm DPMS off/on band fix (default 0 until validated)
 #   HYPERLINUX_PRE_DPMS=1            Experimental: power off DSI-1 via DRM before Denial starts so its first power-on is the cycle (no visible flicker)
+#   HYPERLINUX_SCALE=2.5             Explicit DSI-1 scale override (default: use preserved user outputs.conf, seed 2.5)
 #   HYPERLINUX_BT=1                  Experimental: hand over the firmware-initialized Android Bluetooth controller to Linux BlueZ (requires Bluetooth ON before takeover)
+#   HYPERLINUX_BT_PROBE=1            Diagnostic: with HYPERLINUX_BT=1 stop Android BT HAL but skip Linux HCI/BlueZ start
 #   HYPERLINUX_AUDIO=1               Start PipeWire/WirePlumber/PipeWire-Pulse in the chroot for Linux audio (ALSA UCM SM8750)
 #   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
 #   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
@@ -511,6 +513,10 @@ prepare_bluetooth() {
 
 start_bluetooth() {
   [ "${BT_TAKEOVER:-0}" = 1 ] || return 0
+  if [ "${HYPERLINUX_BT_PROBE:-0}" = 1 ]; then
+    log "bluetooth: probe mode; Android BT HAL stopped, skipping Linux HCI attach"
+    return 0
+  fi
   _bs="$STAGE/custom/rootfs/hyperlinux-bluetooth.py"
   _bbin="$STAGE/custom/bluetooth/bin/hyperlinux-btattach"
   if [ ! -f "$_bs" ] || [ ! -x "$_bbin" ]; then
@@ -781,7 +787,9 @@ cmd_start() {
     HYPERLINUX_FREEZE_TELEPHONY="${HYPERLINUX_FREEZE_TELEPHONY:-0}" \
     HYPERLINUX_FREEZE_FRAMEWORK="${HYPERLINUX_FREEZE_FRAMEWORK:-0}" \
     HYPERLINUX_PRE_DPMS="${HYPERLINUX_PRE_DPMS:-0}" \
+    HYPERLINUX_SCALE="${HYPERLINUX_SCALE:-}" \
     HYPERLINUX_BT="${HYPERLINUX_BT:-0}" \
+    HYPERLINUX_BT_PROBE="${HYPERLINUX_BT_PROBE:-0}" \
     HYPERLINUX_AUDIO="${HYPERLINUX_AUDIO:-0}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
@@ -848,12 +856,46 @@ umount_rootfs() {
 install_output_config() {
   _src="$STAGE/custom/rootfs/90-hyperlinux.conf"
   [ -f "$_src" ] || { log "udev: no custom outputs config at $_src"; return 0; }
+  _dst="$R/root/.config/denial/outputs.conf"
   mkdir -p "$R/root/.config/denial" "$R/etc/denial/outputs.conf.d"
-  cp "$_src" "$R/root/.config/denial/outputs.conf"
-  chmod 0644 "$R/root/.config/denial/outputs.conf"
   cp "$_src" "$R/etc/denial/outputs.conf.d/90-hyperlinux.conf"
   chmod 0644 "$R/etc/denial/outputs.conf.d/90-hyperlinux.conf"
-  log "outputs: installed HyperLinux Denial output config (scale/disabled Virtual connectors)"
+  # The root session reads its writable outputs.conf directly. Seed it once
+  # from the default, then preserve the user's own scale saved by Denial
+  # Settings across sessions. Only ensure mandatory virtual-connector/primary
+  # lines without touching an existing DSI-1 scale line.
+  if [ ! -f "$_dst" ]; then
+    cp "$_src" "$_dst"
+    log "outputs: seeded new Denial output config (default scale=2.5)"
+  fi
+  for _line in 'disabled=Virtual-1' 'disabled=Virtual-2'; do
+    grep -Fqx "$_line" "$_dst" 2>/dev/null || printf '%s\n' "$_line" >> "$_dst"
+  done
+  # Denial rejects duplicate primary= entries; keep exactly one.
+  _ptmp="$_dst.tmp"
+  awk '!/^primary=/' "$_dst" > "$_ptmp" 2>/dev/null || true
+  printf 'primary=DSI-1\n' >> "$_ptmp"
+  mv -f "$_ptmp" "$_dst"
+  if [ -n "${HYPERLINUX_SCALE:-}" ]; then
+    case "${HYPERLINUX_SCALE}" in
+      *[!0-9.]*|'') log "outputs: ignoring invalid HYPERLINUX_SCALE=${HYPERLINUX_SCALE}" ;;
+      *)
+        _tmp="$_dst.tmp"
+        grep -v '^scale=DSI-1,' "$_dst" > "$_tmp" 2>/dev/null || true
+        printf 'scale=DSI-1,%s\n' "$HYPERLINUX_SCALE" >> "$_tmp"
+        mv -f "$_tmp" "$_dst"
+        log "outputs: applied HYPERLINUX_SCALE=${HYPERLINUX_SCALE}"
+        ;;
+    esac
+  elif ! grep -q '^scale=DSI-1,' "$_dst" 2>/dev/null; then
+    _def=$(grep -m1 '^scale=DSI-1,' "$_src" 2>/dev/null || echo 'scale=DSI-1,2.5')
+    printf '%s\n' "$_def" >> "$_dst"
+    log "outputs: seeded missing DSI-1 scale from default (${_def})"
+  else
+    _sc=$(grep -m1 '^scale=DSI-1,' "$_dst" 2>/dev/null | cut -d= -f2 | cut -d, -f2)
+    log "outputs: preserving user DSI-1 scale=${_sc:-unknown}"
+  fi
+  chmod 0644 "$_dst"
   _tool="$STAGE/custom/rootfs/hyperlinux-network-status"
   if [ -f "$_tool" ]; then
     mkdir -p "$R/usr/local/bin"

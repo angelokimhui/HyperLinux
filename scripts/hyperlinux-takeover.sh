@@ -39,6 +39,8 @@
 #   HYPERLINUX_XWAYLAND=1            Start Xwayland for X11 apps (default 0 while isolating stability; Wayland apps work without it)
 #   HYPERLINUX_DPMS_CYCLE=1          Run startup wlopm DPMS off/on band fix (default 0 until validated)
 #   HYPERLINUX_PRE_DPMS=1            Experimental: power off DSI-1 via DRM before Denial starts so its first power-on is the cycle (no visible flicker)
+#   HYPERLINUX_BT=1                  Experimental: hand over the firmware-initialized Android Bluetooth controller to Linux BlueZ (requires Bluetooth ON before takeover)
+#   HYPERLINUX_AUDIO=1               Start PipeWire/WirePlumber/PipeWire-Pulse in the chroot for Linux audio (ALSA UCM SM8750)
 #   HYPERLINUX_LOG_SYNC=0           Disable periodic sync of logs during session (default 1 for crash capture)
 #   HYPERLINUX_HEALTH_CHECK=0       Disable deniald control-socket health watchdog (default 1)
 #   HYPERLINUX_HANKKICK=0           Disable kernel hang_detect heartbeat helper during session (default 1)
@@ -285,6 +287,9 @@ start_hyperos_ui() {
   done
   sleep 0.5
   reset_crashrecovery_window
+  if [ "$(tprop init.svc.vendor.bluetooth-aidl-qti)" != running ]; then
+    setprop ctl.start vendor.bluetooth-aidl-qti 2>/dev/null || true
+  fi
   if [ "$(tprop init.svc.vendor.camera-provider)" != running ]; then
     setprop ctl.start vendor.camera-provider 2>/dev/null || true
   fi
@@ -322,6 +327,11 @@ HANGKICK_PID=""
 DBUS_PID=""
 NETDBUS_PID=""
 SYNC_PID=""
+SESSION_DBUS_PID=""
+AUDIO_PIPEWIRE_PID=""
+AUDIO_WIREPLUMBER_PID=""
+AUDIO_PULSE_PID=""
+BT_TAKEOVER=0
 
 start_log_sync() {
   [ "${HYPERLINUX_LOG_SYNC:-1}" = 1 ] || return 0
@@ -410,6 +420,193 @@ stop_network_dbus() {
   fi
   rm -f "$STAGE/logs/dbus.pid" "$STAGE/logs/netdbus.pid" 2>/dev/null || true
 }
+
+start_session_dbus() {
+  [ -x "$R/usr/bin/dbus-daemon" ] || { log "session-dbus: dbus-daemon missing"; return 0; }
+  mkdir -p "$R/run/user/0" "$R/etc/hyperlinux"
+  chmod 700 "$R/run/user/0" 2>/dev/null || true
+  rm -f "$R/run/user/0/bus" "$R/run/user/0/bus.pid" 2>/dev/null || true
+  if [ -f "$STAGE/custom/rootfs/dbus-session.conf" ]; then
+    cp "$STAGE/custom/rootfs/dbus-session.conf" "$R/etc/hyperlinux/dbus-session.conf" 2>/dev/null || true
+    chmod 0644 "$R/etc/hyperlinux/dbus-session.conf" 2>/dev/null || true
+  fi
+  chroot "$R" /usr/bin/dbus-daemon --config-file=/etc/hyperlinux/dbus-session.conf --nofork --nopidfile \
+    >"$STAGE/logs/session-dbus.log" 2>&1 &
+  SESSION_DBUS_PID=$!
+  _i=0
+  while [ "$_i" -lt 25 ] && [ ! -S "$R/run/user/0/bus" ]; do
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  if [ -S "$R/run/user/0/bus" ]; then
+    log "session-dbus: started user bus pid=$SESSION_DBUS_PID"
+  else
+    log "session-dbus: socket did not appear (see logs/session-dbus.log)"
+  fi
+}
+
+stop_session_dbus() {
+  if [ -n "${SESSION_DBUS_PID:-}" ]; then
+    kill -TERM "$SESSION_DBUS_PID" 2>/dev/null || true
+    wait "$SESSION_DBUS_PID" 2>/dev/null || true
+    SESSION_DBUS_PID=""
+  fi
+  rm -f "$R/run/user/0/bus" "$R/run/user/0/bus.pid" 2>/dev/null || true
+}
+
+# Experimental Bluetooth handover: requires Android Bluetooth to be ON before
+# takeover so the vendor HAL has loaded the Brahma firmware and left the
+# controller running. Stop the HAL without powering it down, freeze the Android
+# BT apps, and attach the kernel HCI UART driver in generic H4 mode at 8 Mbaud
+# (the speed the HAL left on ttyHS0); BlueZ then runs in the chroot.
+prepare_bluetooth() {
+  [ "${HYPERLINUX_BT:-0}" = 1 ] || return 0
+  BT_TAKEOVER=0
+  if [ ! -e /dev/btpower ] || [ ! -e /dev/ttyHS0 ]; then
+    log "bluetooth: /dev/btpower or /dev/ttyHS0 missing; skipping Linux takeover"
+    return 0
+  fi
+  _bon=$(settings get global bluetooth_on 2>/dev/null | tr -d ' \t\r\n')
+  if [ "$_bon" != 1 ]; then
+    log "bluetooth: Android Bluetooth is OFF; turn it ON before takeover so the controller firmware is initialized; skipping"
+    return 0
+  fi
+  _hal=$(pidof android.hardware.bluetooth@aidl-service-qti 2>/dev/null | tr ' ' '\n' | head -n 1)
+  if [ -z "$_hal" ]; then
+    log "bluetooth: Android BT HAL not running; skipping Linux takeover"
+    return 0
+  fi
+  _bf="$STAGE/logs/bt.frozen"
+  rm -f "$_bf" 2>/dev/null || true
+  : > "$_bf" 2>/dev/null || true
+  chmod 600 "$_bf" 2>/dev/null || true
+  _frz=""
+  for _bn in com.android.bluetooth com.xiaomi.bluetooth; do
+    for _bp in $(pidof "$_bn" 2>/dev/null); do
+      case "$_bp" in ''|*[!0-9]*) continue ;; esac
+      if [ -r "/proc/$_bp/cmdline" ] &&
+         tr '\0' ' ' < "/proc/$_bp/cmdline" 2>/dev/null | grep -q "$_bn"; then
+        if kill -STOP "$_bp" 2>/dev/null; then
+          printf '%s\n' "$_bp" >> "$_bf" 2>/dev/null || true
+          _frz="${_frz:+$_frz }$_bp($_bn)"
+        fi
+      fi
+    done
+  done
+  log "bluetooth: froze Android BT apps (${_frz:-none}); stopping vendor HAL without powering controller down (hal pid=$_hal)"
+  setprop ctl.stop vendor.bluetooth-aidl-qti 2>/dev/null || true
+  for _bp in $(pidof android.hardware.bluetooth@aidl-service-qti 2>/dev/null); do
+    kill -KILL "$_bp" 2>/dev/null || true
+  done
+  sleep 0.2
+  if [ -n "$(pidof android.hardware.bluetooth@aidl-service-qti 2>/dev/null)" ]; then
+    log "bluetooth: warning: Android BT HAL still present after stop"
+  else
+    BT_TAKEOVER=1
+    : > "$STAGE/logs/bluetooth.log" 2>/dev/null || true
+    log "bluetooth: Android HAL stopped; controller firmware remains live for Linux H4 attach"
+  fi
+}
+
+start_bluetooth() {
+  [ "${BT_TAKEOVER:-0}" = 1 ] || return 0
+  _bs="$STAGE/custom/rootfs/hyperlinux-bluetooth.py"
+  if [ ! -f "$_bs" ]; then
+    log "bluetooth: helper missing at $_bs; skipping Linux HCI attach"
+    return 0
+  fi
+  mkdir -p "$R/usr/local/lib/hyperlinux" "$R/run/hyperlinux"
+  cp "$_bs" "$R/usr/local/lib/hyperlinux/bluetooth-takeover.py" 2>/dev/null || { log "bluetooth: could not install helper"; return 0; }
+  chmod 0755 "$R/usr/local/lib/hyperlinux/bluetooth-takeover.py"
+  if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root XDG_RUNTIME_DIR=/run/user/0 \
+      DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
+      /usr/bin/python3 /usr/local/lib/hyperlinux/bluetooth-takeover.py start /mnt/host/logs/bluetooth.log \
+      >>"$STAGE/logs/bluetooth.log" 2>&1; then
+    log "bluetooth: Linux HCI/BlueZ started (see logs/bluetooth.log)"
+  else
+    log "bluetooth: Linux HCI/BlueZ start failed (see logs/bluetooth.log)"
+  fi
+}
+
+release_bt_frozen() {
+  _bf="$STAGE/logs/bt.frozen"
+  [ -f "$_bf" ] || return 0
+  while IFS= read -r _bp; do
+    case "$_bp" in ''|*[!0-9]*) continue ;; esac
+    if [ -r "/proc/$_bp/cmdline" ] &&
+       tr '\0' ' ' < "/proc/$_bp/cmdline" 2>/dev/null | grep -qE 'com\.android\.bluetooth|com\.xiaomi\.bluetooth'; then
+      kill -KILL "$_bp" 2>/dev/null || true
+    fi
+  done < "$_bf"
+  rm -f "$_bf" 2>/dev/null || true
+  log "bluetooth: released frozen Android BT apps"
+  return 0
+}
+
+cleanup_bluetooth() {
+  if [ "${BT_TAKEOVER:-0}" = 1 ]; then
+    _bf="$R/usr/local/lib/hyperlinux/bluetooth-takeover.py"
+    if [ -f "$_bf" ]; then
+      chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+        /usr/bin/python3 "$_bf" stop /mnt/host/logs/bluetooth.log \
+        >>"$STAGE/logs/bluetooth.log" 2>&1 || true
+    fi
+    log "bluetooth: stopped Linux HCI/BlueZ stack"
+  fi
+  BT_TAKEOVER=0
+  release_bt_frozen
+}
+
+start_audio() {
+  [ "${HYPERLINUX_AUDIO:-0}" = 1 ] || return 0
+  if [ ! -x "$R/usr/bin/pipewire" ] || [ ! -x "$R/usr/bin/wireplumber" ] || [ ! -x "$R/usr/bin/pipewire-pulse" ]; then
+    log "audio: PipeWire/WirePlumber/PipeWire-Pulse missing in rootfs; skipping"
+    return 0
+  fi
+  mkdir -p "$R/run/user/0/pulse"
+  chmod 700 "$R/run/user/0" "$R/run/user/0/pulse" 2>/dev/null || true
+  : > "$STAGE/logs/pipewire.log" 2>/dev/null || true
+  : > "$STAGE/logs/wireplumber.log" 2>/dev/null || true
+  : > "$STAGE/logs/pipewire-pulse.log" 2>/dev/null || true
+  chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+    XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
+    PULSE_RUNTIME_PATH=/run/user/0/pulse \
+    /usr/bin/pipewire >>"$STAGE/logs/pipewire.log" 2>&1 &
+  AUDIO_PIPEWIRE_PID=$!
+  _i=0
+  while [ "$_i" -lt 20 ] && [ ! -S "$R/run/user/0/pipewire-0" ]; do
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+    XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
+    PULSE_RUNTIME_PATH=/run/user/0/pulse \
+    /usr/bin/wireplumber >>"$STAGE/logs/wireplumber.log" 2>&1 &
+  AUDIO_WIREPLUMBER_PID=$!
+  chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
+    XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
+    PULSE_RUNTIME_PATH=/run/user/0/pulse \
+    /usr/bin/pipewire-pulse >>"$STAGE/logs/pipewire-pulse.log" 2>&1 &
+  AUDIO_PULSE_PID=$!
+  sleep 0.8
+  if kill -0 "$AUDIO_PIPEWIRE_PID" 2>/dev/null; then
+    log "audio: started PipeWire/WirePlumber/PipeWire-Pulse (see logs/pipewire*.log)"
+  else
+    log "audio: PipeWire failed to stay running (see logs/pipewire.log)"
+  fi
+}
+
+stop_audio() {
+  for _ap in "${AUDIO_PULSE_PID:-}" "${AUDIO_WIREPLUMBER_PID:-}" "${AUDIO_PIPEWIRE_PID:-}"; do
+    case "$_ap" in ''|*[!0-9]*) continue ;; esac
+    kill -TERM "$_ap" 2>/dev/null || true
+    wait "$_ap" 2>/dev/null || true
+  done
+  AUDIO_PULSE_PID=""
+  AUDIO_WIREPLUMBER_PID=""
+  AUDIO_PIPEWIRE_PID=""
+}
+
 COOLDOWN_FILE="$STAGE/markers/last-return"
 
 takeover_supervisor_alive() {
@@ -499,6 +696,7 @@ cmd_start() {
   fi
   release_telephony 2>/dev/null || true
   release_framework_frozen 2>/dev/null || true
+  release_bt_frozen 2>/dev/null || true
   # A reboot/crash can leave a stale demura.env from the dead session; never
   # apply it against HyperOS's current KMS state.
   if [ -f "$STAGE/logs/demura.env" ] &&
@@ -561,6 +759,8 @@ cmd_start() {
     HYPERLINUX_FREEZE_TELEPHONY="${HYPERLINUX_FREEZE_TELEPHONY:-0}" \
     HYPERLINUX_FREEZE_FRAMEWORK="${HYPERLINUX_FREEZE_FRAMEWORK:-0}" \
     HYPERLINUX_PRE_DPMS="${HYPERLINUX_PRE_DPMS:-0}" \
+    HYPERLINUX_BT="${HYPERLINUX_BT:-0}" \
+    HYPERLINUX_AUDIO="${HYPERLINUX_AUDIO:-0}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -976,6 +1176,8 @@ stop_session() {
     case "$_p" in ''|*[!0-9]*) continue ;; esac
     kill -KILL "$_p" 2>/dev/null || true
   done
+  stop_audio
+  stop_session_dbus
   stop_network_dbus
 }
 
@@ -1107,6 +1309,7 @@ start_denial() {
       setsid chroot "$R" /usr/bin/env -i \
         PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus PULSE_RUNTIME_PATH=/run/user/0/pulse \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
         HYPERLINUX_DEMURA_META="${DEMURA_META:-}" \
@@ -1121,6 +1324,7 @@ start_denial() {
       setsid chroot "$R" /usr/bin/env -i \
         PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
         XDG_RUNTIME_DIR=/run/user/0 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus PULSE_RUNTIME_PATH=/run/user/0/pulse \
         DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
         HYPERLINUX_DEMURA_PLANES="${DEMURA_PLANES:-}" \
         HYPERLINUX_DEMURA_META="${DEMURA_META:-}" \
@@ -1152,6 +1356,7 @@ start_denial() {
     setsid chroot "$R" /usr/bin/env -i \
       PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
       XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial XDG_SESSION_TYPE=wayland \
+      DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus PULSE_RUNTIME_PATH=/run/user/0/pulse \
       MOZ_ENABLE_WAYLAND=1 \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
@@ -1170,6 +1375,7 @@ start_denial() {
     setsid chroot "$R" /usr/bin/env -i \
       PATH="$CHROOT_PATH" HOME=/root LANG=C.UTF-8 TERM=linux \
       XDG_RUNTIME_DIR=/run/user/0 XDG_CURRENT_DESKTOP=Denial XDG_SESSION_DESKTOP=denial XDG_SESSION_TYPE=wayland \
+      DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus PULSE_RUNTIME_PATH=/run/user/0/pulse \
       MOZ_ENABLE_WAYLAND=1 \
       LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0 \
       DENIAL_LIBINPUT_PATH="${DENIAL_LIBINPUT_PATH:-0}" \
@@ -1232,6 +1438,7 @@ restore_hyperos() {
   rm -f "$RETURN_FILE" 2>/dev/null || true
   stop_session
   cleanup_demura
+  cleanup_bluetooth
   cleanup_network
   umount_rootfs
   release_telephony
@@ -1289,6 +1496,11 @@ cmd_run() {
   HANGKICK_PID=""
   DBUS_PID=""
   NETDBUS_PID=""
+  SESSION_DBUS_PID=""
+  AUDIO_PIPEWIRE_PID=""
+  AUDIO_WIREPLUMBER_PID=""
+  AUDIO_PULSE_PID=""
+  BT_TAKEOVER=0
   DEMURA_PLANES=""
   DEMURA_META=""
   DEMURA_ACTIVE=0
@@ -1323,6 +1535,7 @@ cmd_run() {
 
   log_network_state "before-takeover"
   prepare_network
+  prepare_bluetooth
   start_hangkick
   save_demura_snapshot
   # Arm the return chord before stopping anything so it is live immediately.
@@ -1402,7 +1615,10 @@ cmd_run() {
   mount_rootfs
   install_output_config
   apply_network
+  start_session_dbus
   start_network_dbus
+  start_bluetooth
+  start_audio
   setup_chroot_udev
   start_camera_bridge
   pre_denial_dpms
@@ -1514,6 +1730,7 @@ recover_hyperos_ui() {
     kill -KILL "$_p" 2>/dev/null || true
   done
   cleanup_demura
+  cleanup_bluetooth
   cleanup_network
   umount_rootfs
   if start_hyperos_ui; then

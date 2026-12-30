@@ -73,6 +73,10 @@ meson setup "$BUILD" "$SRC" \
   -Dglvnd=disabled \
   -Dglx=disabled -Dllvm=disabled -Dtools= \
   -Dbuildtype=release -Dstrip=true
+# Meson downloads the wayland-protocols wrap during setup, so strip `frozen`
+# from those XML files too before invoking wayland-scanner.
+find "$SRC/subprojects" "$BUILD/subprojects" -type f -name '*.xml' -exec sed -i 's/ frozen="[^"]*"//g' {} + 2>/dev/null || true
+find "$BUILD" -type f -name 'color-management-v1.xml' -exec sed -i 's/ frozen="[^"]*"//g' {} + 2>/dev/null || true
 ninja -C "$BUILD" -j"$(nproc)"
 DESTDIR="$INSTALL" ninja -C "$BUILD" install
 

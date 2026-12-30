@@ -135,6 +135,15 @@ without a Linux-visible default route and DNS.
 - **Supervisor lifecycle:** `prepare_bluetooth` freezes Android Bluetooth apps and stops the vendor HAL without powering the controller down; `start_bluetooth` runs the helper, copies [`custom/rootfs/hyperlinux-bluetooth.py`](../custom/rootfs/hyperlinux-bluetooth.py) into the chroot, and starts `bluetoothd` on the private system bus. Power-on is requested asynchronously through `bluetoothctl power on` so HCI setup does not delay Denial and does not race a separate `btmgmt` client. On return, `bluetoothd` is stopped, the helper terminated with timeout/KILL fallback, and frozen Android BT apps are released.
 - **Verified:** in a Denial session `hci0` appeared, BlueZ reported the adapter powered (`Powered: yes`), and `bluetoothctl scan on` discovered nearby devices. Final validation in Denial Settings' Bluetooth page was not completed before the user revoked temporary root and requested no further device-side testing; do not re-run takeovers without explicit user approval.
 
+## Barebones Android mode
+
+- `HYPERLINUX_BAREBONES=1` (default in `hyperlinux-ctl.sh switch` and the app) reduces Android-side bloat while HyperOS is frozen:
+  - **Kept running:** core init/storage/security services, `zygote`, display allocator, audio stack (`audioserver`, `vendor.audio-hal-aidl`, audio DSP services), Bluetooth HAL (or already stopped for the Linux BT handover), and the network/telephony/data path (`netd`, `wificond`, `wpa_supplicant` paused, `cnss-daemon`, `ipacm`, `vendor.qcrild*`, `vendor.ims*`, `vendor.data*`, etc.) so cellular PDN, Wi-Fi association and the AAudio/Bluetooth bridges keep working.
+  - **Stopped:** media/camera/video HALs, sensors/GNSS/NFC/IR/cast, MIUI/vendor daemons (performance, thermal, power, health, video, etc.). The stopped service names are recorded in `logs/barebones.stopped` and `setprop ctl.start` is issued for each when HyperOS returns.
+  - **User apps:** processes with uid >= 10000 are killed to reclaim RAM, except the HyperLinux app, the frozen phone/Bluetooth packages, and packages in `HYPERLINUX_BAREBONES_KEEP_PKGS` (comma-separated). App data is untouched; HyperOS relaunches apps on demand after return.
+  - Logs record `MemAvailable` and process count before/after, e.g. `barebones: stopped N services, killed M app processes (MemAvailable X->YkB ...)`.
+- Set `HYPERLINUX_BAREBONES=0` to disable this mode; during development keep the development shell package in `HYPERLINUX_BAREBONES_KEEP_PKGS` so the session controller is not killed.
+
 ## Stability watchdog (hang_detect)
 
 - Xiaomi's kernel `hangdetect` module watches a heartbeat from HyperOS

@@ -9,13 +9,13 @@ on:
       - 'custom/network/**'
       - 'custom/hang-kick/**'
       - 'custom/bluetooth/**'
-      - 'custom/return-chord/return-chord.c'
-      - 'custom/return-chord/build.sh'
+      - 'custom/audio/**'
       - 'custom/camera/**'
+      - 'custom/return-chord/**'
       - '.github/workflows/android-helpers.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -40,56 +40,73 @@ jobs:
           echo "cc=$host/bin/aarch64-linux-android29-clang" >> "$GITHUB_OUTPUT"
           echo "sys=$host/sysroot/usr/lib/aarch64-linux-android/29" >> "$GITHUB_OUTPUT"
 
-      - name: Build demura helper
+      - name: Build helper binaries
         run: |
           set -eu
-          mkdir -p out
+          mkdir -p out dist
           CC="${{ steps.ndk.outputs.cc }}" bash custom/demura/build.sh
           cp custom/demura/bin/hyperlinux-demura out/
 
-      - name: Build hang_detect kick helper
-        run: |
-          set -eu
-          mkdir -p out
           CC="${{ steps.ndk.outputs.cc }}" bash custom/hang-kick/build.sh
           cp custom/hang-kick/bin/hyperlinux-hang-kick out/
 
-      - name: Build Bluetooth HCI attach helper
-        run: |
-          set -eu
-          mkdir -p out
           CC="${{ steps.ndk.outputs.cc }}" bash custom/bluetooth/build.sh
           cp custom/bluetooth/bin/hyperlinux-btattach out/
 
-      - name: Build network helper
-        run: |
-          set -eu
-          mkdir -p out
           CC="${{ steps.ndk.outputs.cc }}" bash custom/network/build.sh
           cp custom/network/bin/hyperlinux-network out/
 
-      - name: Build return-chord monitor
-        run: |
-          set -eu
-          mkdir -p out
+          CC="${{ steps.ndk.outputs.cc }}" ANDROID_LIB_DIR="${{ steps.ndk.outputs.sys }}" \
+            bash custom/audio/build.sh
+          cp custom/audio/bin/hyperlinux-audio-bridge.bin out/
+          cp custom/audio/bin/hyperlinux-audio-bridge out/
+
           "${{ steps.ndk.outputs.cc }}" -O2 -Wall -Wextra -Werror \
             -o out/hyperlinux-return-chord custom/return-chord/return-chord.c
 
-      - name: Build camera helper
-        run: |
-          set -eu
-          mkdir -p out
           "${{ steps.ndk.outputs.cc }}" -O2 -w -I custom/camera \
             -o out/hyperlinux-camera.bin \
             custom/camera/hyperlinux-camera.c custom/camera/hostlinks-camera.c \
             -L"${{ steps.ndk.outputs.sys }}" \
             -lcamera2ndk -lmediandk -landroid -lbinder_ndk -llog -ldl
+          cp custom/camera/bin/hyperlinux-camera out/
           ls -l out
-          sha256sum out/*
 
-      - name: Upload Android helpers
+      - name: Package helpers overlay
+        run: |
+          set -eu
+          rm -rf helpers
+          mkdir -p helpers/custom/{demura,hang-kick,bluetooth,network,audio,camera,return-chord}/bin
+          cp out/hyperlinux-demura helpers/custom/demura/bin/
+          cp out/hyperlinux-hang-kick helpers/custom/hang-kick/bin/
+          cp out/hyperlinux-btattach helpers/custom/bluetooth/bin/hyperlinux-btattach
+          cp out/hyperlinux-network helpers/custom/network/bin/
+          cp out/hyperlinux-audio-bridge.bin helpers/custom/audio/bin/hyperlinux-audio-bridge.bin
+          cp out/hyperlinux-audio-bridge helpers/custom/audio/bin/hyperlinux-audio-bridge
+          cp out/hyperlinux-camera.bin helpers/custom/camera/bin/hyperlinux-camera.bin
+          cp out/hyperlinux-camera helpers/custom/camera/bin/hyperlinux-camera
+          cp out/hyperlinux-return-chord helpers/custom/return-chord/bin/
+          tar --owner=0 --group=0 -czf dist/hyperlinux-helpers-arm64.tar.gz -C helpers custom
+          (cd dist && sha256sum hyperlinux-helpers-arm64.tar.gz > hyperlinux-helpers-arm64.tar.gz.sha256)
+          ls -lh dist
+
+      - name: Upload Android helpers artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-helpers-aarch64
           path: out/*
           if-no-files-found: error
+
+      - name: Publish latest helpers to ci-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for i in 1 2 3 4 5; do
+            gh release view ci-latest >/dev/null 2>&1 && break
+            gh release create ci-latest --prerelease --title "HyperLinux CI latest" \
+              --notes "Rolling latest compiled HyperLinux artifacts (APK, helpers, patched deniald, rootfs, Mesa overlay)." || true
+            sleep 2
+          done
+          gh release view ci-latest >/dev/null 2>&1 || { echo "ci-latest release unavailable" >&2; exit 1; }
+          gh release upload ci-latest dist/hyperlinux-helpers-arm64.tar.gz dist/hyperlinux-helpers-arm64.tar.gz.sha256 --clobber

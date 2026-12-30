@@ -8,7 +8,7 @@
 #   sync-upstream.sh --update    additionally update custom/denial/upstream.env
 #                                when a newer release applies cleanly
 #
-# Can run on the phone (Termux) or in CI. Requires curl, tar, sha256sum, patch.
+# Can run on the phone development shell or in CI. Requires curl, tar, sha256sum, patch.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)

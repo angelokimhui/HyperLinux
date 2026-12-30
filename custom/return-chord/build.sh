@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the HyperLinux return-chord monitor for Android (bionic, aarch64).
-# Run on the maintainer's Termux shell (clang targets aarch64-linux-android).
+# Run on the maintainer shell (clang targets aarch64-linux-android) or CI with CC set to the Android NDK clang.
 # The supervisor runs custom/bin/hyperlinux-return-chord as root before Denial.
 set -euo pipefail
 

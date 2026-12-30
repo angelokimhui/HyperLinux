@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the HyperLinux Android-side camera helper (Camera2 NDK, bionic aarch64).
-# Run on the maintainer's Termux shell (clang targets aarch64-linux-android).
+# Run on the maintainer shell (clang targets aarch64-linux-android) or CI with the Android NDK clang.
 # Links against the phone's /system/lib64 Camera2/Media NDK libraries.
 set -euo pipefail
 
@@ -16,7 +16,7 @@ mkdir -p "$OUT"
   -ldl
 cat > "$OUT/hyperlinux-camera" <<'EOF'
 #!/system/bin/sh
-# Wrapper: Termux clang adds the Termux lib dir to RUNPATH; use the phone's
+# Wrapper: the host clang adds its own lib dir to RUNPATH; use the phone's
 # Android NDK libraries from /system/lib64 for Camera2/Media.
 dir=${0%/*}
 case "$dir" in "$0") dir=. ;; esac

@@ -26,7 +26,7 @@ fails with `EINVAL`/`EPIPE`.
 Verified by the user in a Denial session: a 440 Hz tone played with `pw-play`
 was audible; `dmesg` showed both cs35l43 amps starting with `PLL Lock INT`.
 
-Build (Termux clang targeting Android bionic):
+Build (Android NDK clang targeting Android bionic):
 
 ```sh
 sh custom/audio/build.sh
@@ -34,4 +34,4 @@ sh custom/audio/build.sh
 
 This produces `bin/hyperlinux-audio-bridge.bin` and a wrapper
 `bin/hyperlinux-audio-bridge` that sets `LD_LIBRARY_PATH=/system/lib64` so the
-phone's `libaaudio.so` is used rather than Termux libraries.
+phone's `libaaudio.so` is used rather than host libraries.

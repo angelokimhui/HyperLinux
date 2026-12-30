@@ -46,7 +46,7 @@ Snapshots are taken fresh on every takeover (never hardcoded). Set
 
 - `hyperlinux-demura.c` — adapted from Hyper-iOS `relay/hyperios-panel.c`
   (MIT); adds the `--apply` mode for Denial.
-- `build.sh` — builds `bin/hyperlinux-demura` with Termux clang or Android NDK.
+- `build.sh` — builds `bin/hyperlinux-demura` with Android NDK clang.
 - `.github/workflows/android-helpers.yml` builds all Android-side helpers
   (`hyperlinux-demura`, `hyperlinux-return-chord`, `hyperlinux-camera`) on
   GitHub runners.

@@ -1,0 +1,96 @@
+name: rootfs-payload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rootfs:
+    name: Build HyperLinux Debian 13 rootfs payload (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packaging tools
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd
+
+      - name: Create Debian 13 trixie arm64 base rootfs
+        run: |
+          set -eu
+          docker pull --platform linux/arm64 debian:trixie
+          cid=$(docker create --platform linux/arm64 debian:trixie)
+          mkdir -p rootfs
+          docker export "$cid" | sudo tar -x -C rootfs
+          docker rm "$cid"
+          sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
+
+      - name: Prepare build host and mounts
+        run: |
+          set -eu
+          rm -rf buildhost
+          mkdir -p buildhost
+          cp -a custom buildhost/custom
+          cp -a scripts buildhost/scripts
+          sudo mkdir -p rootfs/mnt/host rootfs/dev/pts rootfs/proc rootfs/sys
+          sudo mount --bind "$PWD/buildhost" rootfs/mnt/host
+          for m in dev proc sys; do sudo mount --bind "/$m" "rootfs/$m"; done
+          sudo mount --bind /dev/pts rootfs/dev/pts
+
+      - name: Provision rootfs, Denial, apps, Mesa kgsl and patched deniald
+        run: |
+          set -eu
+          sudo chroot rootfs /usr/bin/env -i \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
+            /bin/bash -c '
+              set -euo pipefail
+              sh /mnt/host/custom/rootfs/provision.sh
+              sh /mnt/host/custom/rootfs/install-apps.sh
+              sh /mnt/host/custom/mesa/build.sh
+              sh /mnt/host/custom/mesa/install.sh
+              sh /mnt/host/custom/denial/build.sh
+              sh /mnt/host/custom/denial/install.sh
+              apt-get clean
+              rm -rf /var/lib/apt/lists/* /var/cache/apt/* /tmp/* /root/.cache /root/.bash_history
+              rm -rf /root/.cargo /root/.rustup
+              sync
+            '
+          for m in dev/pts mnt/host sys proc dev; do sudo umount "rootfs/$m" || true; done
+
+      - name: Package rootfs and Mesa payloads
+        run: |
+          set -eu
+          mkdir -p dist
+          sudo rm -rf rootfs/tmp/* rootfs/var/tmp/* rootfs/mnt/host/* 2>/dev/null || true
+          du -sh rootfs buildhost/mesa-kgsl
+          sudo tar --numeric-owner -C rootfs -I 'zstd -T0 -10' -cf dist/hyperlinux-rootfs-arm64.tar.zst .
+          tar --owner=0 --group=0 -C buildhost/mesa-kgsl -I 'zstd -T0 -10' -cf dist/hyperlinux-mesa-kgsl-arm64.tar.zst .
+          ls -lh dist
+          size=$(stat -c%s dist/hyperlinux-rootfs-arm64.tar.zst)
+          echo "rootfs archive bytes=$size"
+          [ "$size" -lt 2000000000 ] || { echo "rootfs archive exceeds GitHub 2GB asset limit" >&2; exit 1; }
+          (cd dist && sha256sum hyperlinux-rootfs-arm64.tar.zst > hyperlinux-rootfs-arm64.tar.zst.sha256 \
+            && sha256sum hyperlinux-mesa-kgsl-arm64.tar.zst > hyperlinux-mesa-kgsl-arm64.tar.zst.sha256)
+
+      - name: Publish rootfs payload to ci-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for i in 1 2 3 4 5; do
+            gh release view ci-latest >/dev/null 2>&1 && break
+            gh release create ci-latest --prerelease --title "HyperLinux CI latest" \
+              --notes "Rolling latest compiled HyperLinux artifacts (APK, helpers, patched deniald, rootfs, Mesa overlay)." || true
+            sleep 2
+          done
+          gh release view ci-latest >/dev/null 2>&1 || { echo "ci-latest release unavailable" >&2; exit 1; }
+          gh release upload ci-latest \
+            dist/hyperlinux-rootfs-arm64.tar.zst dist/hyperlinux-rootfs-arm64.tar.zst.sha256 \
+            dist/hyperlinux-mesa-kgsl-arm64.tar.zst dist/hyperlinux-mesa-kgsl-arm64.tar.zst.sha256 \
+            --clobber

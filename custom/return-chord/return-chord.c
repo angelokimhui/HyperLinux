@@ -2,8 +2,7 @@
 //
 // Reads /dev/input/event* read-only (no grab), tracks KEY_VOLUMEUP and
 // KEY_VOLUMEDOWN on all devices, and writes the return request file once both
-// are held down together for HOLD_MS milliseconds (default 1500 ms; the supervisor passes HYPERLINUX_CHORD_MS=1000). Built for Android bionic (Termux
-// clang); rebuilt from source by custom/return-chord/build.sh.
+// are held down together for HOLD_MS milliseconds (default 1500 ms; the supervisor passes HYPERLINUX_CHORD_MS=1000). Built for Android bionic (clang); rebuilt from source by custom/return-chord/build.sh.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>

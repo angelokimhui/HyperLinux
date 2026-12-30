@@ -6,6 +6,7 @@ on:
     paths:
       - 'app/**'
       - 'scripts/**'
+      - 'custom/**'
       - 'rootfs/**'
       - 'runtime/**'
       - '.github/workflows/ci.yml'
@@ -14,13 +15,14 @@ on:
     paths:
       - 'app/**'
       - 'scripts/**'
+      - 'custom/**'
       - 'rootfs/**'
       - 'runtime/**'
       - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -73,7 +75,14 @@ jobs:
           gradle -p app :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
           ls -lh app/app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/app/build/outputs/apk/release/app-release.apk
-          unzip -l app/app/build/outputs/apk/release/app-release.apk | grep -E 'assets/scripts/hyperlinux-ctl\.sh'
+          unzip -l app/app/build/outputs/apk/release/app-release.apk | grep -E 'assets/(scripts/hyperlinux-ctl\.sh|custom/audio/bin/hyperlinux-audio-bridge\.bin|custom/bluetooth/bin/hyperlinux-btattach)'
+          mkdir -p dist
+          cp app/app/build/outputs/apk/release/app-release.apk dist/HyperLinux.apk
+          tar --exclude='__pycache__' --exclude='*.pyc' --owner=0 --group=0 \
+            -czf dist/hyperlinux-scripts-custom-arm64.tar.gz scripts custom
+          (cd dist && sha256sum HyperLinux.apk > HyperLinux.apk.sha256 \
+            && sha256sum hyperlinux-scripts-custom-arm64.tar.gz > hyperlinux-scripts-custom-arm64.tar.gz.sha256)
+          ls -lh dist
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -88,3 +97,20 @@ jobs:
             app/app/build/outputs/apk/release/app-release.apk
             app/app/build/outputs/apk/release/output-metadata.json
           if-no-files-found: error
+      - name: Publish APK and scripts/custom overlay to ci-latest release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for i in 1 2 3 4 5; do
+            gh release view ci-latest >/dev/null 2>&1 && break
+            gh release create ci-latest --prerelease --title "HyperLinux CI latest" \
+              --notes "Rolling latest compiled HyperLinux artifacts (APK, helpers, patched deniald, rootfs, Mesa overlay)." || true
+            sleep 2
+          done
+          gh release view ci-latest >/dev/null 2>&1 || { echo "ci-latest release unavailable" >&2; exit 1; }
+          gh release upload ci-latest \
+            dist/HyperLinux.apk dist/HyperLinux.apk.sha256 \
+            dist/hyperlinux-scripts-custom-arm64.tar.gz dist/hyperlinux-scripts-custom-arm64.tar.gz.sha256 \
+            --clobber

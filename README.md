@@ -12,7 +12,7 @@ HyperLinux runs a real Linux userspace directly on the phone's Android GKI kerne
 
 The desktop/phone shell is **[Denial](https://github.com/denialwm/denial)** (Rust/Smithay Wayland compositor with a touch-first mobile shell).
 
-**Shipped as a standalone Android app** (`com.angelokimhui.hyperlinux`) — not via Termux. The app manages the rootfs/runtime payloads, runs the bundled takeover/return scripts with temporary root, and shows the session logs. Termux is only a development scratch shell.
+**Shipped as a standalone Android app** (`com.angelokimhui.hyperlinux`). The app manages the rootfs/runtime payloads, fetches the latest compiled artifacts from this repo's GitHub release, runs the bundled takeover/return scripts with temporary root, and shows the session logs.
 
 > Status: **early bring-up** — Debian 13 arm64 rootfs, Denial 0.7.12, custom Mesa 26.3.3 (Turnip + zink via kgsl) and the guarded takeover/return supervisor are working in the development stage; the first on-screen Denial takeover test and the standalone app packaging are next.
 
@@ -56,7 +56,7 @@ See [docs/base-rootfs.md](docs/base-rootfs.md) for the exact rootfs plan and [do
 3. **Takeover** — port the Hyper-iOS takeover/return scripts, cooldown and RescueParty reset.
 4. **Denial** — start `denial-session` (software rendering first) on the taken-over display.
 5. **GPU** — Mesa Turnip via `kgsl` for Adreno 830 (Mesa built with `-Dfreedreno-kmds=kgsl`); evaluate direct KMS scanout vs relay.
-6. **App** — standalone HyperLinux Android app ships rootfs/Mesa payloads + bundled scripts (no Termux).
+6. **App** — standalone HyperLinux Android app ships rootfs/Mesa payloads + bundled scripts.
 7. **Polish** — networking bridge, audio, power/blanking, releases.
 
 ## Related

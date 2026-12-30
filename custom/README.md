@@ -54,7 +54,7 @@ arm64 container on an ARM64 GitHub Actions runner (`workflow_dispatch` or
 changes under `custom/denial/`) and uploads the `deniald-hyperlinux-aarch64`
 artifact. The small Android helper binaries in `custom/return-chord/bin/` and
 `custom/camera/bin/` are checked in; rebuild them with their `build.sh`
-scripts (Termux clang/NDK) only when their sources change.
+scripts (Android NDK clang) only when their sources change.
 
 ## Related runtime scripts (not in `custom/`)
 

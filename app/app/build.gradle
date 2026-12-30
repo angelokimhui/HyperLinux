@@ -4,7 +4,7 @@ plugins {
 
 def repoRoot = rootProject.projectDir.parentFile
 def generatedAssetsDir = layout.buildDirectory.dir('generated/hyperlinuxAssets')
-def buildVersionName = (findProperty('versionName') ?: '0.1.0').toString()
+def buildVersionName = (findProperty('versionName') ?: '0.2.0').toString()
 
 android {
     namespace 'com.angelokimhui.hyperlinux'
@@ -15,8 +15,21 @@ android {
         applicationId 'com.angelokimhui.hyperlinux'
         minSdk 29
         targetSdk 35
-        versionCode 1
+        versionCode 2
         versionName buildVersionName
+    }
+
+    signingConfigs {
+        release {
+            // Public, non-secret test/release signing key kept in-repo so every
+            // CI build has a stable signature and APK updates install over the
+            // previous build. Do not reuse this key for anything else.
+            storeFile rootProject.file('keystore/hyperlinux.p12')
+            storeType 'PKCS12'
+            storePassword 'hyperlinux'
+            keyAlias 'hyperlinux'
+            keyPassword 'hyperlinux'
+        }
     }
 
     buildTypes {
@@ -26,9 +39,7 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            // Signed with the debug key for scaffold builds; replace with the
-            // dedicated public keystore before the first tagged release.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -39,11 +50,18 @@ android {
     }
 }
 
-// Bundle the canonical root-side scripts so the app and CLI workflows never drift.
-def syncScripts = tasks.register('syncScripts', Copy) {
+// Bundle the canonical root-side scripts and custom runtime helpers/configs so
+// the standalone APK can bootstrap a stage without any external shell.
+def syncRuntimeAssets = tasks.register('syncRuntimeAssets', Copy) {
     from(new File(repoRoot, 'scripts')) {
         include '*.sh'
         into 'scripts'
+    }
+    from(new File(repoRoot, 'custom')) {
+        into 'custom'
+        exclude '**/__pycache__/**'
+        exclude '**/*.pyc'
+        exclude '**/.DS_Store'
     }
     into generatedAssetsDir
 }
@@ -51,5 +69,5 @@ def syncScripts = tasks.register('syncScripts', Copy) {
 android.sourceSets.main.assets.srcDirs += [generatedAssetsDir.get().asFile]
 
 tasks.named('preBuild').configure {
-    dependsOn syncScripts
+    dependsOn syncRuntimeAssets
 }

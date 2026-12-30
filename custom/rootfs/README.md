@@ -20,7 +20,7 @@ outside the stage rootfs.
 Order for a fresh rootfs:
 
 ```sh
-# from the host/Termux shell, enter the chroot:
+# from the host development shell, enter the chroot:
 su -c 'sh dev/enter-chroot.sh /bin/bash'
 # inside the chroot:
 sh /mnt/host/custom/rootfs/provision.sh

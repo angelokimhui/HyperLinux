@@ -11,11 +11,11 @@ and `vendor.camera-provider` are alive.
   `hostlinks-camera.c` (Camera2 NDK preview/still bridge, adapted from
   Hyper-iOS `relay/hostlinks-camera.c`, MIT, same author). `hostlinks.h` is
   the shared protocol header.
-- **Build (`build.sh`, run in Termux):**
+- **Build (`build.sh`, run with clang/Android NDK):**
   `clang --target=aarch64-linux-android29` against the device's
   `/system/lib64` NDK libraries (`libcamera2ndk`, `libmediandk`, `libandroid`,
   `libbinder_ndk`). The `bin/hyperlinux-camera` wrapper sets
-  `LD_LIBRARY_PATH=/system/lib64` because Termux's clang adds its own RUNPATH.
+  `LD_LIBRARY_PATH=/system/lib64` because the build clang adds its own RUNPATH.
 
 ```sh
 bash custom/camera/build.sh

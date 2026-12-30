@@ -15,8 +15,13 @@ apt-get install -y --no-install-recommends \
 # The card's snd_card driver field is truncated to 15 chars (sun-mtp-snd-car)
 # and its long name is sun-mtp-snd-card; the platform driver is sun-asoc-snd.
 mkdir -p /usr/share/alsa/ucm2/conf.d/sun-asoc-snd /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car
-ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-mtp-snd-card.conf
-ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-asoc-snd.conf
-ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-card.conf
-ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-car.conf
+# HyperLinux custom SM8750 UCM (cs35l43 smart amps + TDM secondary speaker PCM)
+if [ -f /mnt/host/custom/rootfs/ucm2/HyperLinux/sm8750/HiFi.conf ]; then
+  mkdir -p /usr/share/alsa/ucm2/HyperLinux/sm8750
+  cp -a /mnt/host/custom/rootfs/ucm2/HyperLinux/sm8750/. /usr/share/alsa/ucm2/HyperLinux/sm8750/
+fi
+ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-mtp-snd-card.conf
+ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-asoc-snd.conf
+ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-card.conf
+ln -sfn ../../HyperLinux/sm8750/SM8750-HyperLinux.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-car.conf
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || true

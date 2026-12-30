@@ -48,11 +48,13 @@ static int xioctl(int fd, unsigned long req, void *arg) {
 int main(int argc, char **argv) {
   const char *tty = "/dev/ttyHS0";
   unsigned int baud = 8000000;
+  int probe = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--tty") && i + 1 < argc) tty = argv[++i];
     else if (!strcmp(argv[i], "--baud") && i + 1 < argc) baud = (unsigned)strtoul(argv[++i], NULL, 10);
+    else if (!strcmp(argv[i], "--probe")) probe = 1;
     else if (!strcmp(argv[i], "--help")) {
-      fprintf(stderr, "usage: %s [--tty PATH] [--baud RATE]\n", argv[0]);
+      fprintf(stderr, "usage: %s [--tty PATH] [--baud RATE] [--probe]\n", argv[0]);
       return 0;
     } else {
       fprintf(stderr, "btattach: unknown argument %s\n", argv[i]);
@@ -88,26 +90,53 @@ int main(int argc, char **argv) {
     close(fd);
     return 1;
   }
+  struct hio_termios2 rb;
+  memset(&rb, 0, sizeof rb);
+  if (xioctl(fd, HIO_TCGETS2, &rb) == 0) {
+    fprintf(stderr, "btattach: termios2 speed in=%u out=%u cflag=0x%x\n",
+            rb.c_ispeed, rb.c_ospeed, rb.c_cflag);
+  }
+  if (probe) {
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    tcflush(fd, TCIFLUSH);
+    unsigned char buf[512];
+    size_t total = 0;
+    for (int i = 0; i < 40 && total < sizeof buf; i++) {
+      ssize_t n = read(fd, buf + total, sizeof buf - total);
+      if (n > 0) total += (size_t)n;
+      usleep(50000);
+    }
+    fprintf(stderr, "btattach: probe read %zu bytes:\n", total);
+    for (size_t i = 0; i < total && i < 128; i++)
+      fprintf(stderr, "%02x%s", buf[i], (i % 16 == 15) ? "\n" : " ");
+    fprintf(stderr, "\n");
+    close(fd);
+    return 0;
+  }
   int ldisc = HIO_N_HCI;
   if (xioctl(fd, TIOCSETD, &ldisc) < 0) {
     fprintf(stderr, "btattach: TIOCSETD(N_HCI) failed: %s\n", strerror(errno));
     close(fd);
     return 1;
   }
+  /* hci_ldisc passes these ioctl arguments by value and returns the device
+   * index from HCIUARTGETDEVICE directly (not through a pointer). */
   unsigned long flags = 1ul << HIO_HCI_UART_RESET_ON_INIT;
-  if (xioctl(fd, HIO_HCIUARTSETFLAGS, &flags) < 0) {
+  if (xioctl(fd, HIO_HCIUARTSETFLAGS, (void *)flags) < 0) {
     fprintf(stderr, "btattach: HCIUARTSETFLAGS failed: %s\n", strerror(errno));
     close(fd);
     return 1;
   }
   int proto = HIO_HCI_UART_H4;
-  if (xioctl(fd, HIO_HCIUARTSETPROTO, &proto) < 0) {
+  if (xioctl(fd, HIO_HCIUARTSETPROTO, (void *)(long)proto) < 0) {
     fprintf(stderr, "btattach: HCIUARTSETPROTO(H4) failed: %s\n", strerror(errno));
     close(fd);
     return 1;
   }
-  int dev_id = -1;
-  if (xioctl(fd, HIO_HCIUARTGETDEVICE, &dev_id) < 0) {
+  int dev_id;
+  do dev_id = ioctl(fd, HIO_HCIUARTGETDEVICE); while (dev_id < 0 && errno == EINTR);
+  if (dev_id < 0) {
     fprintf(stderr, "btattach: HCIUARTGETDEVICE failed: %s\n", strerror(errno));
     close(fd);
     return 1;

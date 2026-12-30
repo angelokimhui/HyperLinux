@@ -1654,9 +1654,9 @@ cmd_run() {
   apply_network
   start_session_dbus
   start_network_dbus
+  setup_chroot_udev
   start_bluetooth
   start_audio
-  setup_chroot_udev
   start_camera_bridge
   pre_denial_dpms
   start_denial

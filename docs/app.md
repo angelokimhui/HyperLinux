@@ -7,11 +7,11 @@ HyperLinux ships as a **standalone Android app** (`com.angelokimhui.hyperlinux`)
 - **UI:** status panel, live log, and actions: **Install / Update**, **Check**, **Switch to Linux**, **Return to HyperOS**, **Uninstall stage**, **Clear logs**.
 - **Bundled bootstrap:** the APK embeds `scripts/*.sh` and the runtime `custom/` tree (helper binaries, rootfs config scripts, UCM/PipeWire/D-Bus files). Install always refreshes these into `/data/local/tmp/hyperlinux/` so the app and CLI workflows cannot drift.
 - **Latest compiled payloads from GitHub:** the app queries the rolling `ci-latest` GitHub release of `angelokimhui/HyperLinux` (falling back to the latest release), downloads the published assets, verifies SHA-256 checksums, and installs them as root:
-  - `hyperlinux-rootfs-arm64.tar.zst` — complete Debian 13 arm64 rootfs (Denial, desktop apps, custom Mesa kgsl, patched deniald, UCM/PipeWire configs).
+  - `hyperlinux-rootfs-arm64.tar.gz` — complete Debian 13 arm64 rootfs (Denial, desktop apps, custom Mesa kgsl, patched deniald, UCM/PipeWire configs).
   - `hyperlinux-scripts-custom-arm64.tar.gz` — latest `scripts/` + `custom/` tree.
   - `hyperlinux-helpers-arm64.tar.gz` — CI-rebuilt Android bionic helper binaries (demura, hang-kick, Bluetooth IBS/H4, network, AAudio audio bridge, return-chord, camera).
   - `hyperlinux-deniald-arm64` — latest patched `deniald` overlay (backup kept in rootfs `/root/denial-debian-backup`).
-  - `hyperlinux-mesa-kgsl-arm64.tar.zst` — custom Mesa 26.3.3 kgsl runtime payload (also installed inside the rootfs image).
+  - `hyperlinux-mesa-kgsl-arm64.tar.gz` — custom Mesa 26.3.3 kgsl runtime payload (also installed inside the rootfs image).
   - Each asset has a matching `.sha256` asset used for verification.
 - **Rootfs updates:** a fresh install downloads and extracts the rootfs. Existing installs keep their rootfs unless it is missing; a release-marker file `.hyperlinux-release-id` allows future rootfs replacements when the release asset changes. To force a rootfs reinstall, use **Uninstall stage** and then **Install / Update**.
 - **Stage layout:** `/data/local/tmp/hyperlinux/` (`rootfs/`, `scripts/`, `custom/`, `mesa-kgsl/`, `logs/`, `config/`, `markers/`, `install.properties`). This is plain userdata, never a system partition.
@@ -58,7 +58,7 @@ HyperLinux ships as a **standalone Android app** (`com.angelokimhui.hyperlinux`)
 - **`.github/workflows/ci.yml`** — builds debug/release APKs; publishes `HyperLinux.apk` and `hyperlinux-scripts-custom-arm64.tar.gz` (+ `.sha256`) to the rolling `ci-latest` prerelease.
 - **`.github/workflows/android-helpers.yml`** — builds all bionic helper binaries with the Android NDK (including `custom/audio` and `custom/bluetooth`); publishes `hyperlinux-helpers-arm64.tar.gz` (+ `.sha256`) to `ci-latest`.
 - **`.github/workflows/custom-build.yml`** — builds patched `deniald` in Debian 13 arm64; publishes `hyperlinux-deniald-arm64` (+ `.sha256`) to `ci-latest`.
-- **`.github/workflows/rootfs-payload.yml`** — manual native ARM64 workflow that builds a fresh Debian 13 rootfs with Denial, desktop apps, custom Mesa kgsl and patched deniald; publishes `hyperlinux-rootfs-arm64.tar.zst` and `hyperlinux-mesa-kgsl-arm64.tar.zst` (+ `.sha256`) to `ci-latest`.
+- **`.github/workflows/rootfs-payload.yml`** — manual native ARM64 workflow that builds a fresh Debian 13 rootfs with Denial, desktop apps, custom Mesa kgsl and patched deniald; publishes `hyperlinux-rootfs-arm64.tar.gz` and `hyperlinux-mesa-kgsl-arm64.tar.gz` (+ `.sha256`) to `ci-latest`.
 - **Releases:** `ci-latest` is the rolling prerelease consumed by the app; tagged releases can carry versioned copies of the same artifacts.
 
 ## Safety

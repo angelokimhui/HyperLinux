@@ -32,11 +32,11 @@ final class PayloadManager {
     static final String CHANNEL = "ci-latest";
     static final String STAGE = "/data/local/tmp/hyperlinux";
     static final String CTL = STAGE + "/scripts/hyperlinux-ctl.sh";
-    static final String ASSET_ROOTFS = "hyperlinux-rootfs-arm64.tar.zst";
+    static final String ASSET_ROOTFS = "hyperlinux-rootfs-arm64.tar.gz";
     static final String ASSET_SCRIPTS = "hyperlinux-scripts-custom-arm64.tar.gz";
     static final String ASSET_HELPERS = "hyperlinux-helpers-arm64.tar.gz";
     static final String ASSET_DENIALD = "hyperlinux-deniald-arm64";
-    static final String ASSET_MESA = "hyperlinux-mesa-kgsl-arm64.tar.zst";
+    static final String ASSET_MESA = "hyperlinux-mesa-kgsl-arm64.tar.gz";
 
     private final Context context;
 
@@ -168,7 +168,7 @@ final class PayloadManager {
                 String cmd = "set -e\nS=" + STAGE + "\n"
                         + "rm -rf \"$S/rootfs.new\" \"$S/rootfs.old\"\n"
                         + "mkdir -p \"$S/rootfs.new\"\n"
-                        + "tar -xZf " + q(f) + " -C \"$S/rootfs.new\"\n"
+                        + "tar -xzf " + q(f) + " -C \"$S/rootfs.new\"\n"
                         + "printf '%s\\n' " + q(assetMarker) + " > \"$S/rootfs.new/.hyperlinux-release-id\"\n"
                         + "chmod 755 \"$S/rootfs.new\"\n"
                         + "[ -d \"$S/rootfs\" ] && mv \"$S/rootfs\" \"$S/rootfs.old\"\n"
@@ -216,7 +216,7 @@ final class PayloadManager {
                 String cmd = "set -e\nS=" + STAGE + "\n"
                         + "rm -rf \"$S/mesa-kgsl.new\"\n"
                         + "mkdir -p \"$S/mesa-kgsl.new\"\n"
-                        + "tar -xZf " + q(f) + " -C \"$S/mesa-kgsl.new\"\n"
+                        + "tar -xzf " + q(f) + " -C \"$S/mesa-kgsl.new\"\n"
                         + "rm -rf \"$S/mesa-kgsl\"\n"
                         + "mv \"$S/mesa-kgsl.new\" \"$S/mesa-kgsl\"\n";
                 if (RootShell.run(cmd, p::log) != 0) {

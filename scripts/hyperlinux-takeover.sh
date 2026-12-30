@@ -1420,8 +1420,12 @@ cycle_display_power() {
   _i=0
   while [ "$_i" -lt 80 ]; do
     kill -0 "$SESSION_PID" 2>/dev/null || return 0
-    _w=$(ls "$R/run/user/0"/wayland-* 2>/dev/null | grep -v '\.lock$' | head -n 1)
-    [ -n "$_w" ] && [ -S "$_w" ] && break
+    _w=""
+    for _wc in "$R/run/user/0"/wayland-*; do
+      case "$_wc" in *.lock) continue ;; esac
+      if [ -S "$_wc" ]; then _w="$_wc"; break; fi
+    done
+    if [ -n "$_w" ]; then break; fi
     sleep 0.1
     _i=$((_i + 1))
   done
@@ -1760,8 +1764,7 @@ cmd_run() {
     # SurfaceFlinger/composer still frees DRM/KMS for Denial. Hang-kick runs as
     # a safety net in case system_server dies while its display is gone.
     log "keeping HyperOS framework alive (network/telephony path stays up); stopping display owners only"
-    set -- $(pidof system_server 2>/dev/null)
-    KEEP_SS_PID="${1:-}"
+    KEEP_SS_PID=$(pidof system_server 2>/dev/null | tr ' ' '\n' | head -n 1)
   elif [ "${HYPERLINUX_FREEZE_FRAMEWORK:-0}" = 1 ]; then
     pause_wpa_supplicant
     freeze_framework
@@ -1851,8 +1854,8 @@ cmd_run() {
       break
     fi
     if [ "${HYPERLINUX_KEEP_FRAMEWORK:-0}" = 1 ] && [ -n "${KEEP_SS_PID:-}" ]; then
-      set -- $(pidof system_server 2>/dev/null)
-      if [ "${1:-}" != "$KEEP_SS_PID" ]; then
+      _cur_ss=$(pidof system_server 2>/dev/null | tr ' ' '\n' | head -n 1)
+      if [ "${_cur_ss:-}" != "$KEEP_SS_PID" ]; then
         log "framework: system_server died/restarted during kept-framework session; returning"
         break
       fi

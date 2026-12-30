@@ -50,6 +50,10 @@ for p in "$PATCH_DIR"/*.patch; do
   patch -p1 -d "$SRC" < "$p"
 done
 
+# Debian 13's wayland-scanner predates the `frozen` XML attribute used by
+# Mesa's bundled wayland-protocols; `--strict` validation would abort ninja.
+find "$SRC/subprojects" -type f -name '*.xml' -exec sed -i 's/ frozen="[^"]*"//g' {} + 2>/dev/null || true
+
 # -Dfreedreno-kmds=kgsl is the whole point: it compiles Turnip's kgsl KNL so
 # Vulkan reaches the Adreno 830 through /dev/kgsl-3d0. Mesa has no Gallium
 # freedreno kgsl winsys, so Denial's GLES compositor goes through zink

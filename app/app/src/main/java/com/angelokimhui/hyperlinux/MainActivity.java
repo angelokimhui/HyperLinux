@@ -164,7 +164,7 @@ public class MainActivity extends Activity {
         PayloadManager.Progress progress = new PayloadManager.Progress() {
             @Override
             public void status(String text) {
-                updateStatus(text);
+                main.post(() -> updateStatus(text));
             }
 
             @Override
@@ -239,7 +239,7 @@ public class MainActivity extends Activity {
         PayloadManager.Progress progress = new PayloadManager.Progress() {
             @Override
             public void status(String text) {
-                updateStatus(text);
+                main.post(() -> updateStatus(text));
             }
 
             @Override

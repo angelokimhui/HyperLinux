@@ -8,6 +8,7 @@ on:
       - 'custom/demura/**'
       - 'custom/network/**'
       - 'custom/hang-kick/**'
+      - 'custom/bluetooth/**'
       - 'custom/return-chord/return-chord.c'
       - 'custom/return-chord/build.sh'
       - 'custom/camera/**'
@@ -52,6 +53,13 @@ jobs:
           mkdir -p out
           CC="${{ steps.ndk.outputs.cc }}" bash custom/hang-kick/build.sh
           cp custom/hang-kick/bin/hyperlinux-hang-kick out/
+
+      - name: Build Bluetooth HCI attach helper
+        run: |
+          set -eu
+          mkdir -p out
+          CC="${{ steps.ndk.outputs.cc }}" bash custom/bluetooth/build.sh
+          cp custom/bluetooth/bin/hyperlinux-btattach out/
 
       - name: Build network helper
         run: |

@@ -12,7 +12,11 @@ apt-get install -y --no-install-recommends \
 # The Android vendor kernel names the SM8750 machine driver sun-asoc-snd, while
 # Debian's UCM2 SM8750 config is installed under conf.d/sm8750. Add card-driver
 # aliases so PipeWire's ALSA monitor finds the speaker/headphone/mic UCM verbs.
-mkdir -p /usr/share/alsa/ucm2/conf.d/sun-asoc-snd
+# The card's snd_card driver field is truncated to 15 chars (sun-mtp-snd-car)
+# and its long name is sun-mtp-snd-card; the platform driver is sun-asoc-snd.
+mkdir -p /usr/share/alsa/ucm2/conf.d/sun-asoc-snd /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car
 ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-mtp-snd-card.conf
 ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-asoc-snd/sun-asoc-snd.conf
+ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-card.conf
+ln -sfn ../../Qualcomm/sm8750/MTP/SM8750-MTP.conf /usr/share/alsa/ucm2/conf.d/sun-mtp-snd-car/sun-mtp-snd-car.conf
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || true

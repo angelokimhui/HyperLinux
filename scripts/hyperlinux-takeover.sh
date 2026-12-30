@@ -332,6 +332,7 @@ AUDIO_PIPEWIRE_PID=""
 AUDIO_WIREPLUMBER_PID=""
 AUDIO_PULSE_PID=""
 BT_TAKEOVER=0
+BT_HCI_PID=""
 
 start_log_sync() {
   [ "${HYPERLINUX_LOG_SYNC:-1}" = 1 ] || return 0
@@ -511,20 +512,36 @@ prepare_bluetooth() {
 start_bluetooth() {
   [ "${BT_TAKEOVER:-0}" = 1 ] || return 0
   _bs="$STAGE/custom/rootfs/hyperlinux-bluetooth.py"
-  if [ ! -f "$_bs" ]; then
-    log "bluetooth: helper missing at $_bs; skipping Linux HCI attach"
+  _bbin="$STAGE/custom/bluetooth/bin/hyperlinux-btattach"
+  if [ ! -f "$_bs" ] || [ ! -x "$_bbin" ]; then
+    log "bluetooth: helper missing (script=$_bs binary=$_bbin); skipping Linux HCI attach"
     return 0
   fi
+  mkdir -p "$STAGE/logs"
+  setsid "$_bbin" --tty /dev/ttyHS0 --baud 8000000 >"$STAGE/logs/bluetooth-hci.log" 2>&1 &
+  BT_HCI_PID=$!
+  _i=0
+  while [ "$_i" -lt 40 ]; do
+    kill -0 "$BT_HCI_PID" 2>/dev/null || break
+    [ -e /sys/class/bluetooth/hci0 ] && break
+    sleep 0.1
+    _i=$((_i + 1))
+  done
+  if [ -e /sys/class/bluetooth/hci0 ] && kill -0 "$BT_HCI_PID" 2>/dev/null; then
+    log "bluetooth: hyperlinux-btattach pid=$BT_HCI_PID attached hci0 (see logs/bluetooth-hci.log)"
+  else
+    log "bluetooth: hyperlinux-btattach failed to create hci0 (see logs/bluetooth-hci.log)"
+  fi
   mkdir -p "$R/usr/local/lib/hyperlinux" "$R/run/hyperlinux"
-  cp "$_bs" "$R/usr/local/lib/hyperlinux/bluetooth-takeover.py" 2>/dev/null || { log "bluetooth: could not install helper"; return 0; }
+  cp "$_bs" "$R/usr/local/lib/hyperlinux/bluetooth-takeover.py" 2>/dev/null || { log "bluetooth: could not install BlueZ helper"; return 0; }
   chmod 0755 "$R/usr/local/lib/hyperlinux/bluetooth-takeover.py"
   if chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root XDG_RUNTIME_DIR=/run/user/0 \
       DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus \
       /usr/bin/python3 /usr/local/lib/hyperlinux/bluetooth-takeover.py start /mnt/host/logs/bluetooth.log \
-      >>"$STAGE/logs/bluetooth.log" 2>&1; then
-    log "bluetooth: Linux HCI/BlueZ started (see logs/bluetooth.log)"
+      >/dev/null 2>>"$STAGE/logs/bluetooth.log"; then
+    log "bluetooth: Linux BlueZ started (see logs/bluetooth.log)"
   else
-    log "bluetooth: Linux HCI/BlueZ start failed (see logs/bluetooth.log)"
+    log "bluetooth: Linux BlueZ start failed (see logs/bluetooth.log)"
   fi
 }
 
@@ -549,9 +566,14 @@ cleanup_bluetooth() {
     if [ -f "$_bf" ]; then
       chroot "$R" /usr/bin/env -i PATH="$CHROOT_PATH" HOME=/root \
         /usr/bin/python3 "$_bf" stop /mnt/host/logs/bluetooth.log \
-        >>"$STAGE/logs/bluetooth.log" 2>&1 || true
+        >/dev/null 2>>"$STAGE/logs/bluetooth.log" || true
     fi
-    log "bluetooth: stopped Linux HCI/BlueZ stack"
+    if [ -n "${BT_HCI_PID:-}" ]; then
+      kill -TERM "$BT_HCI_PID" 2>/dev/null || true
+      wait "$BT_HCI_PID" 2>/dev/null || true
+      BT_HCI_PID=""
+    fi
+    log "bluetooth: stopped Linux BlueZ/HCI stack"
   fi
   BT_TAKEOVER=0
   release_bt_frozen
@@ -889,7 +911,21 @@ setup_chroot_udev() {
     } > "$_db"
     _n=$((_n + 1))
   done
-  log "udev: initialized minimal /run/udev database for ${_n} input event devices"
+  # WirePlumber/PipeWire's api.alsa.enum.udev skips ALSA cards whose udev
+  # database entry lacks SOUND_INITIALIZED. The chroot has no udevd, so create
+  # the/card entry explicitly (udev keys non-devnode objects as +sound:cardN).
+  _sound_n=0
+  for _sc in /sys/class/sound/card*; do
+    [ -e "$_sc" ] || continue
+    _sname=${_sc##*/}
+    {
+      echo "E:SOUND_INITIALIZED=1"
+      echo "E:ID_SEAT=seat0"
+      echo "E:ID_SND=1"
+    } > "$R/run/udev/data/+sound:${_sname}"
+    _sound_n=$((_sound_n + 1))
+  done
+  log "udev: initialized minimal /run/udev database for ${_n} input event devices and ${_sound_n} sound card(s)"
 }
 
 save_demura_snapshot() {
@@ -1501,6 +1537,7 @@ cmd_run() {
   AUDIO_WIREPLUMBER_PID=""
   AUDIO_PULSE_PID=""
   BT_TAKEOVER=0
+  BT_HCI_PID=""
   DEMURA_PLANES=""
   DEMURA_META=""
   DEMURA_ACTIVE=0

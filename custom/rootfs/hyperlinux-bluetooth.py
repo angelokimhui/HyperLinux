@@ -27,15 +27,13 @@ BAUD = "8000000"
 
 def log(msg, out=None):
     line = time.strftime("%H:%M:%S ") + msg + "\n"
-    if out is not None:
-        try:
+    try:
+        if out is not None:
             out.write(line.encode())
             out.flush()
-        except Exception:
-            pass
-    try:
-        sys.stdout.write(line)
-        sys.stdout.flush()
+        else:
+            sys.stdout.write(line)
+            sys.stdout.flush()
     except Exception:
         pass
 
@@ -95,19 +93,8 @@ def kill_pidfile(name, needle, out, sig):
 
 def stop(out=None, quiet=False):
     kill_pidfile("bluetoothd.pid", "bluetoothd", out, signal.SIGTERM)
-    kill_pidfile("btattach.pid", "btattach", out, signal.SIGTERM)
-    # Fallback for a stale process whose pidfile was lost.
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        pid = int(entry)
-        if pid_matches(pid, "btattach"):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except Exception:
-                pass
     if not quiet:
-        log("bluetooth: stopped Linux HCI/BlueZ stack", out)
+        log("bluetooth: stopped Linux BlueZ daemon", out)
 
 
 def wait_for(path, timeout=6.0):
@@ -122,32 +109,17 @@ def wait_for(path, timeout=6.0):
 def start(out=None):
     os.makedirs(RUN_DIR, exist_ok=True)
     stop(out, quiet=True)
+    # The supervisor's bionic helper (hyperlinux-btattach) sets termios2
+    # BOTHER 8 Mbaud, switches ttyHS0 to N_HCI and attaches the generic H4
+    # protocol using the firmware Android's HAL already downloaded. Wait for
+    # the resulting hci0, then bring up BlueZ and the adapter.
     if not os.path.exists(TTY):
         log(f"bluetooth: {TTY} missing; cannot attach HCI", out)
         return 1
-    # Android's HAL already loaded the Brahma firmware and set the UART to
-    # 8 Mbaud while it was running; keep the controller powered and take over
-    # the TTY with the generic H4 protocol instead of asking the stock kernel's
-    # older btqca driver to download firmware it does not know.
-    try:
-        p = subprocess.Popen(
-            [BTATTACH, "-B", TTY, "-P", "h4", "-S", BAUD],
-            stdin=subprocess.DEVNULL,
-            stdout=out if out is not None else subprocess.DEVNULL,
-            stderr=out if out is not None else subprocess.DEVNULL,
-            close_fds=True,
-            start_new_session=True,
-        )
-        write_pid("btattach.pid", p.pid)
-        log(f"bluetooth: btattach pid={p.pid} on {TTY} h4 @ {BAUD}", out)
-    except Exception as e:
-        log(f"bluetooth: btattach launch failed: {e}", out)
-        return 1
     if not wait_for("/sys/class/bluetooth/hci0", 6.0):
-        log("bluetooth: hci0 did not appear after btattach", out)
-        stop(out, quiet=True)
+        log("bluetooth: hci0 did not appear after hyperlinux-btattach", out)
         return 1
-    log("bluetooth: hci0 appeared", out)
+    log("bluetooth: hci0 present", out)
     # Bring the controller up before bluetoothd starts so BlueZ sees a powered
     # adapter (btmgmt talks directly to the kernel mgmt channel).
     if os.path.exists(BTMGMT):

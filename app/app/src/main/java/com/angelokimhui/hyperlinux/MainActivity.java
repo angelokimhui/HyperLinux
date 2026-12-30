@@ -210,7 +210,7 @@ public class MainActivity extends Activity {
                 .setTitle("Switch to Linux?")
                 .setMessage("HyperOS userspace will pause for this session and Denial starts with the full "
                         + "HyperLinux configuration (demura, audio bridge, Bluetooth, network handover, "
-                        + "barebones Android services, hang-kick).\n\nHold Volume Up + Volume Down for about 1 second (or use the app's "
+                        + "hang-kick).\n\nHold Volume Up + Volume Down for about 1 second (or use the app's "
                         + "Return button) to return to HyperOS.\n\nNo partitions or system files are modified.")
                 .setPositiveButton("Switch", (d, w) -> runCtl("switch --confirmed", "Switch"))
                 .setNegativeButton("Cancel", null)

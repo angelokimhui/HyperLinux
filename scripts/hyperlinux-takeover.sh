@@ -236,90 +236,6 @@ release_framework_frozen() {
   return 0
 }
 
-# Barebones Android mode (optional, HYPERLINUX_BAREBONES=1): while HyperOS is
-# frozen, stop non-essential Android init services and kill user-app processes
-# to free RAM/CPU for the Linux session. A whitelist keeps core OS, display
-# allocator, network/telephony (PDN), audio HAL and Bluetooth HAL/zygote alive.
-# Stopped init services are recorded and restarted when HyperOS returns.
-barebones_enter() {
-  [ "${HYPERLINUX_BAREBONES:-0}" = 1 ] || return 0
-  _bb="$STAGE/logs/barebones.stopped"
-  : > "$_bb" 2>/dev/null || true
-  chmod 600 "$_bb" 2>/dev/null || true
-  _mem0=$(awk '/^MemAvailable:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
-  _proc0=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)
-  log "barebones: entering (MemAvailable=${_mem0}kB processes=$_proc0)"
-  _stopped=0
-  for _svc in $(getprop 2>/dev/null | sed -n 's/^\[init\.svc\.\([^]]*\)\]: \[running\]$/\1/p'); do
-    case "$_svc" in
-      # Core system / storage / security / zygote.
-      servicemanager|vndservicemanager|hwservicemanager|logd|lmkd|ueventd|adbd|installd|storaged|vold|keystore2|gatekeeperd|weaver_hal_service|vendor.keymint-qti|vendor.keymint-strongbox|vendor.gatekeeper_default|vendor.qseecomd|qseecom-service|tee-supplicant|vendor.secureprocessor|system_suspend|prng_seeder|time_daemon|tombstoned|zygote|zygote_next) continue ;;
-      # Display allocator is needed by SurfaceFlinger on return; SF/composer
-      # are already stopped by the supervisor before this runs.
-      surfaceflinger|vendor.qti.hardware.display.composer|vendor.qti.hardware.display.allocator|vendor.qti.hardware.display.memtrack) continue ;;
-      # Audio stack required by the Android AAudio -> AudioReach bridge.
-      audioserver|vendor.audio-hal-aidl|vendor.audioadsprpcd_audiopd|vendor.adsprpcd) continue ;;
-      # Bluetooth HAL: needed if BT handover is off, already stopped if on.
-      vendor.bluetooth-aidl-qti) continue ;;
-      # Network + telephony/data path preserving the cellular PDN and Wi-Fi.
-      netd|wificond|wpa_supplicant|cnss-daemon|minetd|vendor.wifi_hal_legacy|ipacm|vendor.ipacm|vendor.ipacm-diag|vendor.port-bridge|vendor.dpmd|vendor.cnd|qccsyshal_aidl-service|vendor.qcc-vendor|vendor.qmi*|vendor.qms|vendor.qcrild*|vendor.ims*|vendor.data*) continue ;;
-    esac
-    setprop ctl.stop "$_svc" 2>/dev/null || true
-    printf '%s\n' "$_svc" >> "$_bb" 2>/dev/null || true
-    _stopped=$((_stopped + 1))
-  done
-
-  # Kill user-app processes (uid >= 10000) to reclaim RAM. Keep the HyperLinux
-  # app, frozen phone/BT packages, and any packages requested by the caller.
-  _keep="${HYPERLINUX_BAREBONES_KEEP_PKGS:-com.angelokimhui.hyperlinux}"
-  _keep="$_keep,com.android.phone,com.qti.phone,com.android.bluetooth,com.xiaomi.bluetooth"
-  _killed=0
-  for _pd in /proc/[0-9]*; do
-    _pid=${_pd#/proc/}
-    [ -r "$_pd/status" ] || continue
-    _uid=""
-    _tgid=""
-    # Read status with the shell builtin; avoid forking awk for every thread.
-    while IFS= read -r _line; do
-      case "$_line" in
-        Tgid:*) set -- $_line; _tgid=$2 ;;
-        Uid:*) set -- $_line; _uid=$2; break ;;
-      esac
-    done 2>/dev/null < "$_pd/status"
-    [ -n "$_tgid" ] && [ "$_tgid" != "$_pid" ] && continue
-    case "$_uid" in ''|*[!0-9]*) continue ;; esac
-    [ "$_uid" -ge 10000 ] || continue
-    _cmd=$(cat "$_pd/cmdline" 2>/dev/null | tr '\0' ' ' || true)
-    [ -n "$_cmd" ] || continue
-    _skip=0
-    for _k in $(printf '%s' "$_keep" | tr ',' ' '); do
-      case "$_cmd" in *"$_k"*) _skip=1; break ;; esac
-    done
-    [ "$_skip" = 1 ] && continue
-    if kill -KILL "$_pid" 2>/dev/null; then
-      _killed=$((_killed + 1))
-    fi
-  done
-  sleep 0.3
-  _mem1=$(awk '/^MemAvailable:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
-  _proc1=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)
-  log "barebones: stopped $_stopped services, killed $_killed app processes (MemAvailable ${_mem0}->${_mem1}kB processes ${_proc0}->${_proc1})"
-}
-
-barebones_restore_services() {
-  _bb="$STAGE/logs/barebones.stopped"
-  [ -f "$_bb" ] || return 0
-  _n=0
-  while IFS= read -r _svc; do
-    case "$_svc" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
-    setprop ctl.start "$_svc" 2>/dev/null || true
-    _n=$((_n + 1))
-  done < "$_bb"
-  rm -f "$_bb" 2>/dev/null || true
-  log "barebones: restart requested for $_n Android services"
-  return 0
-}
-
 # Reset only volatile crashrecovery.* properties (lost on reboot) so repeated
 # takeovers do not trip Xiaomi RescueParty. Never write persist.* or ro.*.
 reset_crashrecovery_window() {
@@ -1003,12 +919,7 @@ cmd_start() {
     HYPERLINUX_SCALE="${HYPERLINUX_SCALE:-}" \
     HYPERLINUX_BT="${HYPERLINUX_BT:-0}" \
     HYPERLINUX_BT_PROBE="${HYPERLINUX_BT_PROBE:-0}" \
-    HYPERLINUX_BT_VERBOSE="${HYPERLINUX_BT_VERBOSE:-0}" \
     HYPERLINUX_AUDIO="${HYPERLINUX_AUDIO:-0}" \
-    HYPERLINUX_AUDIO_BRIDGE="${HYPERLINUX_AUDIO_BRIDGE:-1}" \
-    HYPERLINUX_MEDIA_VOLUME="${HYPERLINUX_MEDIA_VOLUME:-90}" \
-    HYPERLINUX_BAREBONES="${HYPERLINUX_BAREBONES:-0}" \
-    HYPERLINUX_BAREBONES_KEEP_PKGS="${HYPERLINUX_BAREBONES_KEEP_PKGS:-com.angelokimhui.hyperlinux}" \
     HYPERLINUX_XWAYLAND="${HYPERLINUX_XWAYLAND:-0}" \
     HYPERLINUX_LOG_SYNC="${HYPERLINUX_LOG_SYNC:-1}" \
     HYPERLINUX_VULKAN_NO_DRM_NODE="${HYPERLINUX_VULKAN_NO_DRM_NODE:-1}" \
@@ -1769,7 +1680,6 @@ restore_hyperos() {
     fi
   fi
   restore_media_volume
-  barebones_restore_services
   stop_hangkick
   rm -f "$SESSION_FILE" "$PID_FILE" "$RETURN_FILE" "$OK_FILE" 2>/dev/null || true
   _now=$(date +%s 2>/dev/null || echo 0)
@@ -1810,7 +1720,7 @@ cmd_run() {
   KEEP_SS_PID=""
   FRAMEWORK_FROZEN=0
   log "takeover supervisor $VERSION starting (pid $$, stage $STAGE, mode=${HYPERLINUX_MODE:-denial})"
-  rm -f "$RETURN_FILE" "$OK_FILE" "$STAGE/logs/session.pid" "$SESSION_FILE" "$PID_FILE" "$STAGE/logs/barebones.stopped" 2>/dev/null || true
+  rm -f "$RETURN_FILE" "$OK_FILE" "$STAGE/logs/session.pid" "$SESSION_FILE" "$PID_FILE" 2>/dev/null || true
   echo $$ > "$PID_FILE"
   : > "$SESSION_FILE"
   start_log_sync
@@ -1913,10 +1823,6 @@ cmd_run() {
       if kill -0 "$_fp" 2>/dev/null; then _alive="${_alive:+$_alive }$_fp"; fi
     done < "$STAGE/logs/framework.frozen"
     log "framework: frozen PIDs alive after display stop: ${_alive:-none}"
-  fi
-
-  if [ "${HYPERLINUX_BAREBONES:-0}" = 1 ]; then
-    barebones_enter
   fi
 
   apply_demura
@@ -2042,7 +1948,6 @@ recover_hyperos_ui() {
   cleanup_network
   umount_rootfs
   if start_hyperos_ui; then
-    barebones_restore_services
     log_network_state "after-recover"
     _now=$(date +%s 2>/dev/null || echo 0)
     printf '%s\n' "$_now" > "$COOLDOWN_FILE" 2>/dev/null || true

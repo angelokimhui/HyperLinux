@@ -25,7 +25,7 @@ HyperLinux ships as a **standalone Android app** (`com.angelokimhui.hyperlinux`)
    - `HYPERLINUX_DEMURA=1` (panel calibration + HFC skip-blending planes),
    - `HYPERLINUX_AUDIO=1` (PipeWire + AAudio bridge through Android AudioReach to cs35l43),
    - `HYPERLINUX_BT=1` (IBS/H4 Bluetooth bridge + BlueZ),
-   - `HYPERLINUX_NETDBUS=1`, `HYPERLINUX_BAREBONES=1` (stops non-essential Android init services and kills user apps while preserving the audio/Bluetooth/network/PDN path; services are restarted on return), `HYPERLINUX_HANKKICK=1`, `HYPERLINUX_LOG_SYNC=1`, `HYPERLINUX_HEALTH_CHECK=1`,
+   - `HYPERLINUX_NETDBUS=1`, `HYPERLINUX_HANKKICK=1`, `HYPERLINUX_LOG_SYNC=1`, `HYPERLINUX_HEALTH_CHECK=1`,
    - `HYPERLINUX_SESSION_TIMEOUT=0` (stays active until the user returns).
    Any of these can be overridden in the environment when invoking the ctl script manually.
 4. **Return to HyperOS** — Volume Up + Volume Down held ~1 s, the supervisor's automatic timeout (if configured), or the app's **Return to HyperOS** button (`hyperlinux-ctl.sh return`).
